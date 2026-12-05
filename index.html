@@ -184,6 +184,37 @@ textarea{min-height:72px;resize:vertical;}
 .mf-basic-chips{flex:1;display:flex;flex-wrap:wrap;gap:.2rem .8rem;font-size:.98rem;font-weight:600;}
 .mf-basic-link{color:var(--pri);font-weight:700;font-size:.9rem;}
 .mf-basic-ed{padding:.2rem .85rem .4rem;border-top:1px solid var(--line);}
+/* ② 매번 적는 기록 카드 (2026-12-05 계획/05 1단계) — 늘 펼침 */
+.mf-rec{border:1.5px solid var(--pri);border-radius:14px;margin-bottom:.75rem;background:#fff;padding:.55rem .85rem .2rem;}
+.mf-rec-hd{font-size:.95rem;font-weight:700;color:var(--pri);margin:.1rem 0 .45rem;}
+.mf-rec-sub{font-weight:400;color:var(--muted);font-size:.78rem;margin-left:.3rem;}
+.mf-rec .sec-title{margin-top:.4rem;}
+/* ③ 이번 방문 중점 · ⑥ 나머지 항목 · ⑤ 채널 월 1회 · 부지 세분화 사진 (2026-12-05 계획/05 2~4단계) */
+.fbar{background:#fff;border:1.5px solid var(--border);border-radius:14px;padding:.6rem .7rem .7rem;margin:.2rem 0 .4rem;}
+.fbar-t{font-size:.95rem;font-weight:700;color:var(--sub);margin-bottom:.45rem;}
+.fbar-sub{font-weight:400;color:var(--muted);font-size:.78rem;margin-left:.3rem;}
+.fbar-b{display:grid;grid-template-columns:repeat(5,1fr);gap:.35rem;}
+.fchip{min-height:52px;border:1.5px solid var(--border);border-radius:10px;background:#f8fafc;font-size:.86rem;font-weight:700;color:var(--muted);cursor:pointer;padding:.15rem;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.05rem;white-space:nowrap;line-height:1.15;}
+.fchip i{font-style:normal;font-size:1.05rem;}
+.fchip.on{background:var(--pri);border-color:var(--pri);color:#fff;}
+.fchip.all{font-weight:600;font-size:.82rem;}
+.focus-mode .acc-sec.base .acc-check{display:none;}
+.fgrp-rest{border:1px dashed var(--border);border-radius:12px;margin:.6rem 0 .3rem;background:#fafafa;}
+.fgrp-rest > summary{list-style:none;cursor:pointer;padding:.65rem .8rem;min-height:48px;display:flex;flex-direction:column;gap:.1rem;}
+.fgrp-rest > summary::-webkit-details-marker{display:none;}
+.fgrp-rest > summary::after{content:"▼ 펼쳐서 X 고르기";font-size:.75rem;color:var(--pri);font-weight:700;}
+.fgrp-rest[open] > summary::after{content:"▲ 접기";}
+.fgrp-rest .fr-t{font-weight:700;font-size:.92rem;}
+.fgrp-rest .fr-s{font-size:.8rem;color:var(--muted);}
+.fgrp-rest > div{padding:0 .7rem .5rem;}
+.ch-month{border-radius:10px;padding:.55rem .7rem;margin:0 0 .6rem;font-size:.86rem;display:flex;flex-direction:column;gap:.25rem;}
+.ch-month.need{background:#fee2e2;color:#991b1b;border:1.5px solid #fca5a5;}
+.ch-month.done{background:#ecfdf5;color:#166534;border:1px solid #bbf7d0;}
+.ch-month.unk{background:#f1f5f9;color:#475569;border:1px solid var(--border);}
+.ch-month .btn-chip{align-self:flex-start;}
+.sub-cam{display:grid;grid-template-columns:repeat(4,1fr);gap:.3rem;margin:.35rem 0 .1rem;}
+.sub-cam-b{min-height:44px;border:1.5px dashed var(--border);border-radius:9px;background:#fff;font-size:.82rem;cursor:pointer;color:var(--sub);}
+.sub-cam-b.done{border-style:solid;border-color:var(--ok);color:var(--ok);font-weight:700;}
 /* 수정 모드 — 보라 띠 (미결사항 주황과 나눔) */
 .edit-band{background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:10px;padding:.7rem .9rem;margin-bottom:.7rem;}
 .edit-band b{color:var(--edit);}
@@ -1245,6 +1276,7 @@ async function openSite(no) {
   S.editing = null;              // 수정 모드 해제
   S.draftOff = false;            // 자동 임시저장 다시 켜기 (제출 뒤 꺼둔 것)
   S.siteInspections = [];        // 이번 달 제출 목록 (회차 선택용)
+  S.siteInspKnown = false; S.chMonth = null;   // 채널전류 월 1회 — 목록을 받기 전에는 「모름」 (2026-12-05)
   S.pendingDraft = null;         // 작성 중이던 초안
   S.emergencyMode = false;       // 긴급출동 모드 해제
   S.lastFormMode = null;
@@ -1349,10 +1381,12 @@ async function openSite(no) {
   const applyInspList = async (list) => {
     if (!stillHere()) return;
     S.siteInspections = Array.isArray(list) ? list : [];
+    S.siteInspKnown = Array.isArray(list) && S.siteInspFailed !== String(siteNo);
     renderSeqPicker(site);
     // 목록을 받은 뒤 회차와 전월송전전력을 다시 계산합니다
     if (typeof calcSeq === 'function') await calcSeq();
     if (typeof autoFillPrevPower === 'function') autoFillPrevPower();
+    if (typeof chMonthRefresh_ === 'function') chMonthRefresh_();
   };
   const cachedInsp = readSiteInspectionsCache_(siteNo);   // 이번 달 것일 때만 값이 옵니다
   if (cachedInsp) applyInspList(cachedInsp);
@@ -1564,6 +1598,7 @@ function applyFormValues(r) {
     if (/^tr_temp_\d+$/.test(k)) return;
     if (packedKeys[k]) return;              // 위에서 이미 풀어 넣었습니다 (C-1)
     if (k === '불량내용') return;            // 아래에서 항목별 「불량 내용」 칸으로 나눠 넣습니다
+    if (k === '방문중점') return;            // 아래에서 중점 칩으로 되살립니다 (2026-12-05)
     const el = document.getElementById('item_' + k);
     if (!el) { missed.push(k); return; }
     el.value = r.items[k];
@@ -1596,6 +1631,11 @@ function applyFormValues(r) {
   if (S.defectKeep.length) missed.push('불량내용(' + S.defectKeep.length + '줄)');
 
   if (missed.length) console.warn('복원하지 못한 항목:', missed);
+  // 방문중점 (2026-12-05) — 저장된 중점이 있으면 그대로, 사람이 고른 것으로 봅니다
+  const fv = String((r.items || {})['방문중점'] || '').trim();
+  const ff = document.getElementById('f_focus');
+  if (ff && fv) { ff.value = fv; S.focusManual = true; }
+  if (typeof applyFocus_ === 'function') applyFocus_({ open: !!(ff && fv) });
   if (typeof thermalRestore_ === 'function') thermalRestore_();   // 열화상 측정 개소 줄 되살리기 (2026-11-26)
   if (typeof refreshChGrids_ === 'function') refreshChGrids_();   // 채널 칩·3상·진행률
   return missed;
@@ -2042,21 +2082,23 @@ async function rebuildFormKeepValues_() {
   if (!types.length) types.push('월차점검');
 
   // buildForm 이 비우는 것들 — 다시 그리기 전후로 이어 줍니다 (2026-11-25 점검폼 v2)
-  const keepDefect = { keep: S.defectKeep, had: S.defectHad, open: S.accOpen };
+  const keepDefect = { keep: S.defectKeep, had: S.defectHad, open: S.accOpen, fm: S.focusManual, more: S.chMore };
   formEl.innerHTML = '';
   currentInspType = types[0];
   S.inspTypes = [types[0]];
   await buildForm(types[0]);
   if (S.currentSite !== site) return;
   S.defectKeep = keepDefect.keep || []; S.defectHad = !!keepDefect.had; S.accOpen = keepDefect.open || {};
+  S.focusManual = !!keepDefect.fm; S.chMore = !!keepDefect.more;
   for (let i = 1; i < types.length; i++) await selectInspType(types[i]);
 
   Object.entries(saved).forEach(([id, v]) => {
     const el = document.getElementById(id);
     if (!el) return;
     el.value = v;
-    if (el.type === 'hidden' && typeof setOX === 'function') setOX(id, v, true);   // force — 같은 값이어도 풀지 않음
+    if (el.type === 'hidden' && el.closest('.ox-row') && typeof setOX === 'function') setOX(id, v, true);   // force — 같은 값이어도 풀지 않음
   });
+  if (typeof applyFocus_ === 'function') applyFocus_();   // 되살린 중점(f_focus)으로 육안 묶음 다시 (2026-12-05)
   if (typeof refreshChGrids_ === 'function') refreshChGrids_();
   const fa = document.getElementById('f_action');
   if (fa && typeof toggleAction === 'function') toggleAction(fa.value || '없음');
@@ -2170,6 +2212,7 @@ async function buildForm(inspType) {
        · 날씨·기온·송전전력·누적발전량·변압기온도(envHtml)는 매번 적는 칸이라 접지 않고 그대로 둡니다. */
   S.defectKeep = []; S.defectHad = false; S.accOpen = {};
   S.keepVals = null;      // 새 폼 — 이전 발전소의 보관값이 새지 않게 (renderInspSection 이 다시 만듦)
+  S.focusManual = false; S.chMore = false;   // 중점·채널 추가측정 — 새 폼마다 처음부터 (2026-12-05)
   let html = '';
   html += '<details class="mf-basic" id="mfBasic">'
     + '<summary><span class="mf-basic-chips" id="mfBasicChips"></span><span class="mf-basic-link">편집</span></summary>'
@@ -2180,15 +2223,23 @@ async function buildForm(inspType) {
     +   '</div>'
     +   '<div class="fg" style="margin-bottom:.3rem;">'
     +     '<label>점검회차 <span style="font-weight:400;color:var(--muted);font-size:.82rem;">제출 이력 기준 자동 계산 · 변경 가능</span></label>'
-    +     '<select id="f_seq"></select>'
+    +     '<select id="f_seq" onchange="onSeqChange_()"></select>'
     +   '</div>'
     + '</div>'
     + '</details>';
+  /* ② 매번 적는 기록 카드 (2026-12-05 계획/05 1단계)
+       날씨·기온·송전전력·인버터 누적발전량·변압기온도(점검구분 「기본」)를 한 카드로 묶어 늘 펼쳐 둡니다.
+       ★ 칸 id 는 그대로 — 카드로 감싸기만 하므로 저장·불러오기·제출(id 로 찾음)은 안 바뀝니다.
+       그 현장에 칸이 하나도 없으면(긴급출동·일반 수용가 등) 카드째 숨깁니다 → 아래 hideEmptyRecCard_ */
+  const recInner = envHtml + ((시트기반 || 긴급) ? '' : '<div id="invKwhSection"></div><div id="trTempSection"></div>');
+  html += '<div class="mf-rec" id="mfRecCard">'
+    +   '<div class="mf-rec-hd">📝 매번 적는 기록 <span class="mf-rec-sub">그 현장에 있는 것만</span></div>'
+    +   recInner
+    + '</div>';
+  /* ③ 이번 방문 중점 (2026-12-05 계획/05 2단계) — 긴급출동에는 없음 */
+  if (!긴급) html += focusBarHtml_();
   html += `
-  ${envHtml}
-  ${(시트기반 || 긴급) ? '' : '<div id="invKwhSection"></div><div id="trTempSection"></div>'}
-
-<div style="font-size:.88rem;font-weight:700;color:var(--muted);margin:1rem .2rem .3rem;">
+<div id="accNote" style="font-size:.88rem;font-weight:700;color:var(--muted);margin:1rem .2rem .3rem;">
     점검구분 — 체크 = 제출에 포함 · 제목 = 펼치기
   </div>
 
@@ -2198,6 +2249,7 @@ async function buildForm(inspType) {
   renderWeatherHint();   // 오프라인이면 「날씨는 직접 적어주세요」 표시
   renderInvKwhSection(equip);
   renderTrTempSection(equip, isSub);
+  hideEmptyRecCard_();
   S.inspTypes = [inspType];  // 초기 선택 상태
   // ⚠️ 예전에는 여기서 전송 대기 건(S.pendingData)을 폼에 덮어썼습니다.
   //    다음 점검을 하려는데 이전 점검 내용이 나타나는 원인이었습니다.
@@ -2205,6 +2257,8 @@ async function buildForm(inspType) {
   renderInspSection([inspType], site, equip, isLow, isSub, sections);
   // 회차는 대기함(IDB)도 세므로 비동기입니다 — 폼이 다 그려진 뒤 채웁니다 (A-10)
   await calcSeq();
+  focusInitDefault_();     // 회차 → 기본 중점 (수정 모드·사람이 바꾼 뒤에는 안 함)
+  chMonthRefresh_();       // 채널전류 이번 달 잰 적 있나 (기다리지 않음)
   autoFillPrevPower();
   if (typeof updateFormProgress === 'function') updateFormProgress();   // 회차가 채워진 뒤 한 줄 요약·진행률
 
@@ -2218,6 +2272,12 @@ async function buildForm(inspType) {
     rebuildFormKeepValues_();
     toast('점검항목이 바뀌어 화면을 새로 그렸습니다 (입력값은 유지)', 4000);
   }).catch(() => {});
+}
+/* 「매번 적는 기록」 카드에 입력칸이 하나도 없으면 카드째 숨깁니다 (제목만 덩그러니 남지 않게) */
+function hideEmptyRecCard_() {
+  const card = document.getElementById('mfRecCard');
+  if (!card) return;
+  card.style.display = card.querySelector('input, textarea, select') ? '' : 'none';
 }
 function renderInvKwhSection(equip) {
   const el = document.getElementById('invKwhSection');
@@ -2643,6 +2703,7 @@ function readSiteInspectionsCache_(no) {
 async function fetchSiteInspections(no) {
   if (!no) return [];
   const r = await api('getSiteInspections', { no });
+  S.siteInspFailed = Array.isArray(r) ? null : String(no);   // 받기 실패 표시 — 빈 목록을 「이번 달 0건」 으로 읽지 않게 (2026-12-05)
   if (Array.isArray(r)) {
     try { localStorage.setItem('insp_' + no, JSON.stringify({ ym: curYm_(), list: r })); } catch (_) {}
     return r;
@@ -2948,11 +3009,15 @@ function renderInspSection(inspTypeOrTypes, site, equip, isLow, isSub, sections)
   const renderAcc = function(t) {
     const on = (S.inspTypes||[]).indexOf(t) >= 0;
     const open = (S.accOpen[t] === undefined) ? on : !!S.accOpen[t];
+    const isBase = BASE_TYPES.indexOf(t) >= 0;
     const body = on
       ? buildSectionHtml(t, site, equip, isLow, isSub, sections)
-      : '<div class="acc-off">제출에서 빠집니다 — 왼쪽 ☐ 를 누르면 항목이 나타나고 제출에 포함됩니다.'
-        + ' 적어 둔 값은 다시 체크하면 돌아옵니다.</div>';
-    return '<div class="acc-sec' + (on ? ' on' : '') + (open ? ' open' : '') + '" id="acc_' + t + '">'
+      : (isBase && focusOn_()
+        // 중점 화면에서는 ☑ 가 안 보이므로 여기서 다시 넣습니다 (2026-12-05)
+        ? '<div class="acc-off"><button type="button" class="btn btn-out btn-sm" onclick="selectInspType(\'' + t + '\')">+' + t + ' 항목 보이기</button></div>'
+        : '<div class="acc-off">제출에서 빠집니다 — 왼쪽 ☐ 를 누르면 항목이 나타나고 제출에 포함됩니다.'
+          + ' 적어 둔 값은 다시 체크하면 돌아옵니다.</div>');
+    return '<div class="acc-sec' + (on ? ' on' : '') + (open ? ' open' : '') + (isBase ? ' base' : '') + '" id="acc_' + t + '">'
       + '<div class="acc-hdr" id="accHdr_' + t + '">'
       +   '<button type="button" class="acc-check" aria-label="' + t + ' 제출에 포함" onclick="selectInspType(\'' + t + '\')"><span class="acc-box">' + (on ? '✓' : '') + '</span></button>'
       +   '<button type="button" class="acc-tg" onclick="toggleAccOpen(\'' + t + '\')">'
@@ -3040,13 +3105,14 @@ function renderInspSection(inspTypeOrTypes, site, equip, isLow, isSub, sections)
   // ── 사진 카운트·뱃지 복원 (2026-09-04 · R-3) ──
   //  재렌더링으로 버튼이 새로 그려지면 「📷 N」 표시와 충족(done) 상태가
   //  사라집니다. S.photoMap 기준으로 전부 다시 칠합니다.
+  //  필요 매수는 updatePhotoCount 가 photoNeed_ 로 정합니다 (중점·판정에 따라 달라짐 · 2026-12-05)
   if (S.photoMap && typeof updatePhotoCount === 'function') {
-    const needBy = {};
-    (S.checkItems || []).forEach(it => { needBy['item_' + it.항목ID] = Number(it.최소사진수) || 0; });
     Object.keys(S.photoMap).forEach(itemId => {
-      if ((S.photoMap[itemId] || []).length > 0) updatePhotoCount(itemId, needBy[itemId] || 0);
+      if ((S.photoMap[itemId] || []).length > 0) updatePhotoCount(itemId);
     });
   }
+  // 중점 반영(육안 묶음 펼침·채널 월1회 안내·사진 매수) — 펼침 상태는 건드리지 않음 (2026-12-05)
+  if (typeof applyFocus_ === 'function') applyFocus_();
   // 채널 칩·3상 나눠 보기·진행률 다시 칠하기 (2026-11-25)
   if (typeof refreshChGrids_ === 'function') refreshChGrids_();
 }
@@ -3316,7 +3382,10 @@ function buildSectionHtml(inspType, site, equip, isLow, isSub, sections) {
     const filtered = secItems.filter(it => (it.점검구분 === '월차점검' || it.점검구분 === 'ALL'));
     if (filtered.length) monthlySections[sec] = filtered;
   });
-  if (Object.keys(monthlySections).length > 0) {
+  if (Object.keys(monthlySections).length > 0 && !S.emergencyMode) {
+    // 회차별 중점 (2026-12-05 계획/05) — 섹션 대신 중점(🌿부지·⚡전기실·🔍기타)으로 묶습니다. 칸 id 는 그대로
+    html += focusMonthlyHtml_(monthlySections);
+  } else if (Object.keys(monthlySections).length > 0) {
     Object.entries(monthlySections).forEach(([sec, secItems]) => {
       // 섹션 제목 (점검항목원장 「섹션」) — 예전에는 화면에 안 나왔습니다 (2026-11-25)
       if (sec && sec !== 'undefined') html += '<div class="grp-t">' + escT_(sec) + '</div>';
@@ -3759,6 +3828,327 @@ function updateKwhPreview(val) {
   el.textContent = `인버터 ${parts.length}대 · 합계 ${total.toLocaleString()} kWh`;
 }
 let currentInspType = '월차점검';
+
+/* ══════════════════════════════════════════════════════════════
+   회차별 중점 점검 (2026-12-05 계획/05 2~4단계)
+   ──────────────────────────────────────────────────────────────
+   「이번 방문 중점」 [📐측정][🌿부지][⚡전기실][🔍기타] — 회차로 기본값, 점검자가 바꿈.
+   · 육안(월차점검) 항목은 섹션이 아니라 중점으로 묶어 그립니다(FOCUS 표, 12-05 사장님 확정).
+     중점 묶음은 위에 펼치고, 나머지는 「나머지 항목 n개」 한 줄로 접습니다.
+     ⚠️ 나머지도 DOM 에 그대로 있습니다 — 감추기만. 빈 판정은 제출 때 O (fillBlankOX_, §0-1).
+   · 측정·기록·열화상은 【적은 것만】 제출에 들어갑니다(effectiveTypes_).
+     📐 측정이 중점이면 안 적어도 들어가고, 제출 전 확인이 「중점인데 안 적음」 을 알립니다.
+   · 고른 중점은 점검기록표 「방문중점」 열 (예: 측정+부지) — 칸 f_focus, 초안에도 같이 저장됩니다.
+   · 수정 모드는 예전 그대로(☑ 보임, 저장된 점검구분 그대로) — 지난 기록의 뜻을 바꾸지 않게.
+   ══════════════════════════════════════════════════════════════ */
+const FOCUS = {
+  names: ['측정', '부지', '전기실', '기타'],
+  icon:  { '측정': '📐', '부지': '🌿', '전기실': '⚡', '기타': '🔍' },
+  // 육안 항목ID → 중점 (표에 없는 항목은 🔍 기타 — 버리지 않음)
+  부지:   ['V_MODULE', 'V_STRUCT', 'V_SITE', 'V_WEED', 'V_JBOX'],
+  전기실: ['V_INVERTER', 'V_PANEL'],
+  전기실접두: ['V_HV_', 'V_LV_'],
+  // 안 적으면 제출에서 저절로 빠지는 구분 (월차점검은 늘 포함 — 빈 판정 O)
+  autoDrop: ['측정', '기록', '열화상촬영'],
+  // 부지 「세분화 촬영」 (§6 결정 2 (가)) — 판정은 그대로, 사진칸만 나눔
+  subCam: { 'V_WEED': ['제초', '배수로', '저류지', '휀스'] }
+};
+
+/** 육안 항목ID → '부지' | '전기실' | '기타' */
+function focusOfItem_(id) {
+  id = String(id || '').trim();
+  if (FOCUS.부지.indexOf(id) >= 0) return '부지';
+  if (FOCUS.전기실.indexOf(id) >= 0) return '전기실';
+  if (FOCUS.전기실접두.some(p => id.indexOf(p) === 0)) return '전기실';
+  return '기타';
+}
+
+/** 회차 「2회차/4회」 → 기본 중점 (계획/05 §3-1 · 4회차 이후 = 전체) */
+function focusDefaultFor_(seqText) {
+  const m = String(seqText || '').match(/(\d+)\s*회차\s*\/\s*(\d+)/);
+  const n = m ? Number(m[1]) : 1, N = m ? Number(m[2]) : 1;
+  const all = FOCUS.names.slice();
+  if (N <= 1 || n > N) return all;
+  if (N === 2) return n === 1 ? ['측정'] : ['부지', '전기실'];
+  if (N === 3) return [['측정'], ['부지'], ['전기실', '기타']][n - 1] || all;
+  return [['측정'], ['부지'], ['전기실']][n - 1] || all;     // 월4~6 — 4회차부터 전체 훑기
+}
+
+/** 지금 고른 중점 — 칸이 비었으면(수정 모드의 옛 기록) 전체로 보고 다 펼칩니다 */
+function focusList_() {
+  const v = (document.getElementById('f_focus') || {}).value || '';
+  const L = v.split('+').map(s => s.trim()).filter(s => FOCUS.names.indexOf(s) >= 0);
+  return L.length ? L : FOCUS.names.slice();
+}
+function focusOn_() { return !S.emergencyMode && !S.editing && !!document.getElementById('f_focus'); }
+
+function focusBarHtml_() {
+  let b = '';
+  FOCUS.names.forEach(n => {
+    b += '<button type="button" class="fchip" data-f="' + n + '" onclick="toggleFocus(\'' + n + '\')">'
+       + '<i>' + FOCUS.icon[n] + '</i>' + n + '</button>';
+  });
+  b += '<button type="button" class="fchip all" onclick="setFocusAll()"><i>✔</i>전체</button>';
+  return '<div class="fbar" id="focusBar">'
+    +   '<div class="fbar-t">이번 방문 중점 <span class="fbar-sub" id="focusSub"></span></div>'
+    +   '<div class="fbar-b">' + b + '</div>'
+    +   '<input type="hidden" id="f_focus" value="">'
+    + '</div>';
+}
+
+function setFocus_(list, manual) {
+  const el = document.getElementById('f_focus');
+  if (!el) return;
+  const L = FOCUS.names.filter(n => list.indexOf(n) >= 0);
+  el.value = L.join('+');
+  if (manual) S.focusManual = true;
+  applyFocus_({ open: true });
+  if (manual && typeof scheduleDraftSave === 'function') scheduleDraftSave();
+}
+function toggleFocus(n) {
+  const el = document.getElementById('f_focus');
+  const L = el && el.value ? focusList_() : [];
+  const i = L.indexOf(n);
+  if (i >= 0) {
+    if (L.length === 1) { toast('중점은 하나 이상 골라야 합니다'); return; }
+    L.splice(i, 1);
+  } else L.push(n);
+  setFocus_(L, true);
+}
+function setFocusAll() { setFocus_(FOCUS.names.slice(), true); }
+
+/* 회차로 기본값 — 새 점검(이어쓰기 포함)에서 사람이 아직 안 바꿨을 때만. 수정 모드는 건드리지 않음 */
+function focusInitDefault_() {
+  if (S.emergencyMode || S.editing || S.focusManual) return;
+  const seq = document.getElementById('f_seq');
+  if (!seq || !document.getElementById('f_focus')) return;
+  setFocus_(focusDefaultFor_(seq.value), false);
+}
+function onSeqChange_() {
+  focusInitDefault_();
+  if (typeof updateFormProgress === 'function') updateFormProgress();
+}
+
+/* 육안(월차점검) 항목 — 중점 묶음으로 그리기. 칸(id)은 예전과 같습니다 */
+function focusMonthlyHtml_(monthlySections) {
+  const groups = { '부지': [], '전기실': [], '기타': [] };
+  Object.keys(monthlySections).forEach(sec => {
+    monthlySections[sec].forEach(it => groups[focusOfItem_(it.항목ID)].push(it));
+  });
+  let h = '';
+  ['부지', '전기실', '기타'].forEach(g => {
+    if (!groups[g].length) return;
+    h += '<div class="fgrp" id="fgrp_' + g + '" data-f="' + g + '">'
+       + '<div class="grp-t">' + FOCUS.icon[g] + ' ' + g + '</div>'
+       + monthlyItemsHtml_(groups[g])
+       + '</div>';
+  });
+  h += '<details class="fgrp-rest" id="fgrpRest"><summary id="fgrpRestSum"></summary><div id="fgrpRestBody"></div></details>';
+  return h;
+}
+/* 월차점검 항목 줄 — 판정은 ox-table 안, 숫자·선택·글은 밖 (예전 섹션 그리기와 같은 모양) */
+function monthlyItemsHtml_(list) {
+  let h = '<div class="ox-table">';
+  list.forEach(item => {
+    const t = item.입력유형;
+    if (t === 'OX' || t === 'OX2' || t === 'OX2_NA') {
+      h += renderOXRow(item);
+    } else if (t === '숫자') {
+      h += '</div><div class="fg"><label>' + escT_(item.항목명) + (item.단위 ? ' (' + escT_(item.단위) + ')' : '') + '</label>'
+         + '<input type="text" id="item_' + escAttr(item.항목ID) + '" inputmode="decimal" oninput="handleSmartInput(this)"></div><div class="ox-table">';
+    } else if (t === '선택') {
+      h += '</div><div class="fg"><label>' + escT_(item.항목명) + '</label><select id="item_' + escAttr(item.항목ID) + '">'
+         + (item.선택지 || []).map(o => '<option>' + escT_(o) + '</option>').join('') + '</select></div><div class="ox-table">';
+    } else {
+      h += '</div><div class="fg"><label>' + escT_(item.항목명) + '</label>'
+         + '<textarea id="item_' + escAttr(item.항목ID) + '"></textarea></div><div class="ox-table">';
+    }
+  });
+  return h + '</div>';
+}
+
+/**
+ * 고른 중점을 화면에 반영 — 칩 색 · 육안 묶음 펼침/접기 · (open 이면) 측정·기록 아코디언 펼침 · 사진 필요 매수
+ *  다시 그려도(renderInspSection) 여기만 다시 부르면 됩니다. 값은 옮기기만 하므로 사라지지 않습니다.
+ */
+function applyFocus_(opt) {
+  if (S.emergencyMode) return;
+  const el = document.getElementById('f_focus');
+  if (!el) return;
+  const L = focusList_();
+  document.querySelectorAll('#focusBar .fchip[data-f]').forEach(b =>
+    b.classList.toggle('on', !!el.value && L.indexOf(b.dataset.f) >= 0));
+  const sub = document.getElementById('focusSub');
+  if (sub) sub.textContent = S.editing
+    ? (el.value ? '저장된 중점' : '기록 없음 — 고르면 함께 저장')
+    : (S.focusManual ? '직접 고름' : '회차 기본값 · 눌러서 바꿈');
+  const wrap = document.getElementById('inspSectionWrap');
+  if (wrap) wrap.classList.toggle('focus-mode', focusOn_());
+  const note = document.getElementById('accNote');
+  if (note) note.textContent = focusOn_()
+    ? '항목 — 제목을 누르면 펼침 · 측정·기록·열화상은 적은 것만 제출에 들어갑니다'
+    : '점검구분 — 체크 = 제출에 포함 · 제목 = 펼치기';
+
+  // 육안 묶음 — 중점은 「나머지」 위로, 아니면 「나머지」 안으로
+  const rest = document.getElementById('fgrpRest');
+  const restBody = document.getElementById('fgrpRestBody');
+  if (rest && restBody) {
+    ['부지', '전기실', '기타'].forEach(f => {
+      const g = document.getElementById('fgrp_' + f);
+      if (!g) return;
+      if (L.indexOf(f) >= 0) rest.parentNode.insertBefore(g, rest);
+      else restBody.appendChild(g);
+    });
+  }
+  focusRestSummary_();
+
+  if (opt && opt.open) {
+    const m = L.indexOf('측정') >= 0;
+    ['측정', '기록'].forEach(t => { if (document.getElementById('accBody_' + t)) setAccOpen_(t, m || (t === '측정' && S.chMonth === false)); });
+    if (document.getElementById('accBody_월차점검')) setAccOpen_('월차점검', true);
+  }
+  // 사진 필요 매수는 중점에 따라 달라집니다 (4단계)
+  (S.checkItems || []).forEach(it => {
+    if (document.getElementById('row_item_' + it.항목ID)) updatePhotoCount('item_' + it.항목ID);
+  });
+  if (typeof chMonthApply_ === 'function') chMonthApply_();
+  if (typeof updateFormProgress === 'function') updateFormProgress();
+}
+
+/* 「나머지 항목 n개」 줄 — X 를 고른 것이 있으면 같이 보입니다 */
+function focusRestSummary_() {
+  const rest = document.getElementById('fgrpRest');
+  const body = document.getElementById('fgrpRestBody');
+  const sum = document.getElementById('fgrpRestSum');
+  if (!rest || !body || !sum) return;
+  const rows = body.querySelectorAll('.ox-row');
+  const n = body.querySelectorAll('.fgrp .ox-row, .fgrp .fg').length;
+  if (!n) { rest.style.display = 'none'; return; }
+  rest.style.display = '';
+  let x = 0;
+  rows.forEach(r => { const h = r.querySelector('input[type="hidden"]'); if (h && h.value === 'X') x++; });
+  const names = Array.from(body.querySelectorAll('.fgrp')).map(g => FOCUS.icon[g.dataset.f] + ' ' + g.dataset.f).join(' · ');
+  sum.innerHTML = '<span class="fr-t">나머지 항목 ' + n + '개</span>'
+    + '<span class="fr-s">' + escT_(names) + ' — 이상 없으면 그대로 (제출 때 O)'
+    + (x ? ' · <b style="color:var(--ng)">X ' + x + '</b>' : '') + '</span>';
+}
+
+/* 이 아코디언(구분)을 제출에 넣는가 — 새 점검에서 측정·기록·열화상은 적은 것만, 📐 중점이면 측정·기록은 늘 */
+function effectiveTypes_() {
+  const types = (S.inspTypes || []).slice();
+  if (!focusOn_()) return types;
+  const L = focusList_();
+  const un = untouchedRaw_();
+  const out = types.filter(t => {
+    if (FOCUS.autoDrop.indexOf(t) < 0) return true;
+    if ((t === '측정' || t === '기록') && L.indexOf('측정') >= 0) return true;
+    return un.indexOf(t) < 0;
+  });
+  return out.length ? out : types;
+}
+
+/* ── 3단계 · 채널전류 월 1회 ──────────────────────────────────
+   S.chMonth : true 이번 달 이미 잼 · false 아직 안 잼 · null 모름(오프라인·옛 앱 캐시)
+   서버 getSiteInspections_ 가 기록마다 「채널」(실측 채널값 있음)을 줍니다. 대기함(아직 못 보낸 점검)도 셉니다. */
+async function chMonthRefresh_() {
+  const site = S.currentSite;
+  if (!site) return;
+  let st = null;
+  const list = S.siteInspections || [];
+  const ym = (typeof seqYm_ === 'function') ? seqYm_() : '';
+  const mine = list.filter(it => !it.점검일자 || !ym || String(it.점검일자).slice(0, 7) === ym);
+  if (mine.some(it => it.채널 === true)) st = true;
+  else if (S.siteInspKnown && mine.every(it => it.채널 === false)) st = false;
+  if (st !== true) {
+    try {
+      const q = await listStore(IDB_SUBMIT);
+      const has = (q || []).some(it => {
+        const d = it && it.payload && it.payload.data;
+        if (!d || String(d.no) !== String(site.no)) return false;
+        if (ym && String(d.점검일자 || '').slice(0, 7) !== ym) return false;
+        return Object.keys(d.channels || {}).some(k => String(d.channels[k] || '').trim());
+      });
+      if (has) st = true;
+    } catch (_) {}
+  }
+  if (S.currentSite !== site) return;
+  const was = S.chMonth;
+  S.chMonth = st;
+  if (st === false && was !== false && focusOn_() && document.getElementById('accBody_측정')) setAccOpen_('측정', true);
+  chMonthApply_();
+}
+
+function chMonthApply_() {
+  const body = document.getElementById('accBody_측정');
+  const old = document.getElementById('chMonthBox');
+  const groups = body ? body.querySelectorAll('.ch-group') : [];
+  if (!body || !groups.length || S.emergencyMode || S.editing) {
+    if (old) old.remove();
+    groups.forEach(g => { g.style.display = ''; });
+    return;
+  }
+  const st = S.chMonth;
+  const typed = Array.from(body.querySelectorAll('input.ch-input')).some(c => String(c.value || '').trim());
+  const hide = st === true && !S.chMore && !typed;
+  groups.forEach(g => { g.style.display = hide ? 'none' : ''; });
+  let html;
+  if (st === false) {
+    html = '<b>🔴 채널전류 — 이번 달 아직 안 잼</b><span>월 1회 필수입니다. 아래 접속반마다 적어 주세요.</span>';
+  } else if (st === true) {
+    html = '<b>✅ 채널전류 — 이번 달 이미 잼</b>'
+      + (hide ? '<button type="button" class="btn-chip" onclick="chMonthMore_()">+ 추가 측정</button>' : '<span>더 재신 값만 적으면 됩니다.</span>');
+  } else {
+    html = '<b>⚪ 채널전류 — 이번 달 잰 적이 있는지 확인 못 함</b><span>통신이 안 돼 모릅니다. 재셨으면 적어 주세요.</span>';
+  }
+  const cls = 'ch-month ' + (st === false ? 'need' : st === true ? 'done' : 'unk');
+  if (old) { old.className = cls; old.innerHTML = html; }
+  else groups[0].insertAdjacentHTML('beforebegin', '<div id="chMonthBox" class="' + cls + '">' + html + '</div>');
+}
+function chMonthMore_() { S.chMore = true; chMonthApply_(); }
+
+/* ── 4단계 · 사진 필요 매수 ────────────────────────────────────
+   🌿 부지가 중점일 때 부지 항목 = 점검항목원장 최소사진수 (X·△ 면 1장 이상)
+   그 밖 육안 항목 = X·△ 일 때만 1장, O 면 사진 없어도 됨 (§3-3)
+   육안이 아닌 항목·긴급출동·수정 모드 = 예전 그대로 최소사진수 */
+function photoNeed_(item) {
+  if (!item) return 0;
+  const base = Number(item.최소사진수) || 0;
+  const g = String(item.점검구분 || '').trim();
+  const ox = ['OX', 'OX2', 'OX2_NA'].indexOf(item.입력유형) >= 0;
+  if (S.emergencyMode || S.editing || !ox || (g !== '월차점검' && g !== 'ALL')) return base;
+  if (!item.사진허용) return 0;
+  const el = document.getElementById('item_' + item.항목ID);
+  const v = el ? el.value : '';
+  const bad = (v === 'X' || v === '△') ? 1 : 0;
+  if (focusOfItem_(item.항목ID) === '부지' && focusList_().indexOf('부지') >= 0) return Math.max(base, bad);
+  return bad;
+}
+
+/* 부지 세분화 사진칸 — 같은 항목(item_V_WEED)에 담고 사진 설명만 「부지상태(제초)」 처럼 나눔.
+   서버는 항목ID 로 분류하므로 보고서 사진 분류는 그대로입니다. */
+function subCamHtml_(item) {
+  const subs = FOCUS.subCam[item.항목ID];
+  if (!subs || !item.사진허용) return '';
+  const base = String(item.항목명 || '').replace(/\s*\(.*$/, '').trim() || item.항목ID;
+  let h = '<div class="sub-cam">';
+  subs.forEach(s => {
+    const lbl = base + '(' + s + ')';
+    h += '<button type="button" class="sub-cam-b" data-lbl="' + escAttr(lbl) + '" onclick="takeItemPhotoMulti(\'item_' + escAttr(item.항목ID) + '\',\'' + escAttr(lbl) + '\',1)">📷 ' + escT_(s)
+       + '<span class="sc-n"></span></button>';
+  });
+  return h + '</div>';
+}
+function subCamCount_(itemId) {
+  const row = document.getElementById('row_' + itemId);
+  if (!row) return;
+  const list = (S.photoMap && S.photoMap[itemId]) || [];
+  row.querySelectorAll('.sub-cam-b').forEach(b => {
+    const n = list.filter(p => p && p.label === b.dataset.lbl).length;
+    const s = b.querySelector('.sc-n');
+    if (s) s.textContent = n ? ' ' + n : '';
+    b.classList.toggle('done', n > 0);
+  });
+}
 </script>
 <script>
 function getCheckItemLabel(itemId) {
@@ -3845,6 +4235,8 @@ async function checkAllInspTypes_() {
     await selectInspType(t);
     setAccOpen_(t, false);
   }
+  // 중점에 따라 펼침 — 📐 측정 중점이거나 채널전류를 이번 달 아직 안 쟀으면 측정을 펼침 (2026-12-05)
+  if (S.currentSite === site && typeof applyFocus_ === 'function') applyFocus_({ open: true });
 }
 
 async function selectInspType(t) {
@@ -3923,9 +4315,8 @@ function renderOXRow(item) {
     : '';
 
   // 필수 사진 매수 배지
-  const badge = need > 0
-    ? '<span class="photo-req-badge" id="pbadge_item_' + id + '">사진 ' + need + '장 필요</span>'
-    : '';
+  //  배지는 늘 만들어 두고 updatePhotoCount 가 매수·보이기를 정합니다 (중점·판정에 따라 바뀜 · 2026-12-05)
+  const badge = '<span class="photo-req-badge" id="pbadge_item_' + id + '"' + (need > 0 ? '' : ' style="display:none"') + '>사진 ' + need + '장 필요</span>';
 
   const triBtn = item.입력유형 === 'OX'
     ? '<button type="button" class="ox-btn t" onclick="setOX(\'item_' + id + '\',\'△\')">△</button>' : '';
@@ -3941,6 +4332,7 @@ function renderOXRow(item) {
     +   '<button type="button" class="ox-btn x" onclick="setOX(\'item_' + id + '\',\'X\')">X</button>'
     +   triBtn + naBtn
     + '</div>'
+    + ((typeof subCamHtml_ === 'function') ? subCamHtml_(item) : '')
     + '<div class="ox-detail"><label for="item_' + id + '_memo">불량 내용</label>'
     +   '<textarea id="item_' + id + '_memo" placeholder="예) 3번 스트링 커넥터 변색"></textarea></div>'
     + '<input type="hidden" id="item_' + id + '" value="">'
@@ -3957,7 +4349,9 @@ function camCountText_(itemId, need) {
 function needOf_(itemId) {
   const id = String(itemId || '').replace(/^item_/, '');
   const it = (S.checkItems || []).find(x => x.항목ID === id);
-  return it ? (Number(it.최소사진수) || 0) : 0;
+  if (!it) return 0;
+  // 중점·판정에 따라 달라짐 (2026-12-05 계획/05 4단계) — photoNeed_ (appjs2)
+  return (typeof photoNeed_ === 'function') ? photoNeed_(it) : (Number(it.최소사진수) || 0);
 }
 
 function renderOXInline(id) {
@@ -4159,8 +4553,11 @@ function updatePhotoCount(itemId, minCount) {
   }
   const badge = document.getElementById(`pbadge_${itemId}`);
   if (badge) {
+    badge.style.display = need > 0 ? '' : 'none';
+    badge.textContent = '사진 ' + need + '장 필요';
     badge.classList.toggle('satisfied', val === '/' || count >= (need || 1));
   }
+  if (typeof subCamCount_ === 'function') subCamCount_(String(itemId).indexOf('item_') === 0 ? itemId : 'item_' + itemId);
   if (typeof updateFormProgress === 'function') updateFormProgress();
 }
 /**
@@ -4171,13 +4568,16 @@ function updatePhotoCount(itemId, minCount) {
  */
 function validateRequiredPhotos() {
   const errors = [];
+  const ty = (typeof effectiveTypes_ === 'function') ? effectiveTypes_() : (S.inspTypes || []);
   (S.checkItems || []).forEach(item => {
-    const need = Number(item.최소사진수) || 0;
+    // 필요 매수 = 중점·판정 규칙 (2026-12-05 §3-3) — 부지 중점이면 최소사진수, 그 밖 육안은 X·△ 일 때 1장
+    const need = (typeof photoNeed_ === 'function') ? photoNeed_(item) : (Number(item.최소사진수) || 0);
     if (!need) return;
 
     const id = 'item_' + item.항목ID;
     const el = document.getElementById(id);
     if (!el) return;               // 화면에 없는 항목은 검증 대상 아님
+    if (isExcludedEl_(el, ty)) return;   // 제출에 안 들어가는 구분
     if (el.value === '/') return;  // 「해당없음」이면 사진 면제
 
     const cnt = (S.photoMap[id] || []).length;
@@ -4658,7 +5058,8 @@ function collectFormData() {
   /* 선택하지 않은 점검구분 아코디언의 칸은 모으지 않습니다 (2026-10-17)
        판정 칸이 기본 「O」 로 채워지므로, 접어 둔(선택 안 한) 월차점검의 판정이
        「점검했다」 로 제출되면 안 됩니다. 아코디언 밖(기본정보 등)의 칸은 그대로 모읍니다. */
-  const 선택됨 = (S.inspTypes || []);
+  /* 중점 화면(2026-12-05): 안 적은 측정·기록·열화상은 제출에서 뺍니다 — effectiveTypes_ (수정 모드는 S.inspTypes 그대로) */
+  const 선택됨 = (typeof effectiveTypes_ === 'function') ? effectiveTypes_() : (S.inspTypes || []);
   const 안고른칸 = el => {
     const body = el.closest('[id^="accBody_"]');
     return body && 선택됨.indexOf(body.id.replace('accBody_', '')) < 0;
@@ -4688,6 +5089,9 @@ function collectFormData() {
   // 수정 모드: 화면에서 짝을 못 찾은 옛 줄도 그대로 다시 보냅니다 · 다 지웠으면 빈 값으로 덮어씁니다
   if (S.editing && S.defectKeep && S.defectKeep.length) S.defectKeep.forEach(t => 불량.push(t));
   if (불량.length) items['불량내용'] = 불량.join('\n');
+  // 방문중점 (2026-12-05) — 점검기록표 「방문중점」 열. 수정 모드에서 옛 기록이라 비어 있으면 보내지 않음
+  const ffocus = document.getElementById('f_focus');
+  if (!S.emergencyMode && ffocus && ffocus.value) items['방문중점'] = ffocus.value;
   else if (S.editing && S.defectHad) items['불량내용'] = '';
 
   // ── C-1: 호기·접속반별 값을 항목당 한 열로 묶습니다 ──
@@ -4795,7 +5199,7 @@ function collectFormData() {
     점검일자:      document.getElementById('f_date')?.value || '',
     점검시각:      document.getElementById('f_time')?.value || '',
     점검유형:      '정기',
-    점검구분:      currentInspType,
+    점검구분:      선택됨.length ? 선택됨.join('+') : currentInspType,
     점검자:        S.user?.name || '',
     날씨:          document.getElementById('f_weather')?.value || '',
     기온:          document.getElementById('f_temp')?.value || '',
@@ -4822,9 +5226,10 @@ function oxItemName_(id) {
 }
 
 /* 포함 안 한 점검구분 아코디언 안의 칸인가 — collectFormData 의 「안고른칸」 과 같은 규칙 */
-function isExcludedEl_(el) {
+function isExcludedEl_(el, types) {
   const body = el && el.closest && el.closest('[id^="accBody_"]');
-  return !!body && (S.inspTypes || []).indexOf(body.id.replace('accBody_', '')) < 0;
+  const ty = types || ((typeof effectiveTypes_ === 'function') ? effectiveTypes_() : (S.inspTypes || []));
+  return !!body && ty.indexOf(body.id.replace('accBody_', '')) < 0;
 }
 
 /**
@@ -4836,8 +5241,9 @@ function isExcludedEl_(el) {
 function fillBlankOX_(d) {
   let n = 0;
   if (!d || !d.items) return 0;
+  const ty = (typeof effectiveTypes_ === 'function') ? effectiveTypes_() : (S.inspTypes || []);   // 한 번만 셈
   document.querySelectorAll('#formEl .ox-row input[type="hidden"][id^="item_"]').forEach(el => {
-    if (el.value !== '' || isExcludedEl_(el)) return;
+    if (el.value !== '' || isExcludedEl_(el, ty)) return;
     d.items[el.id.replace(/^item_/, '')] = 'O';
     n++;
   });
@@ -5549,7 +5955,7 @@ function updateFormProgress() {
 
 /* 지금 화면의 셈 — 하단 바·확인 시트·아코디언 배지가 같은 숫자를 씁니다 */
 function formStats_() {
-  const types = S.inspTypes || [];
+  const types = (typeof effectiveTypes_ === 'function') ? effectiveTypes_() : (S.inspTypes || []);
   const per = {};                 // 구분별 { done, total }
   const add = (t, done) => { if (!per[t]) per[t] = { done: 0, total: 0 }; per[t].total++; if (done) per[t].done++; };
   const blankOX = [], xRows = [], xNoMemo = [], chShort = [];
@@ -5567,6 +5973,9 @@ function formStats_() {
       }
     });
     body.querySelectorAll('input.ch-input').forEach(c => {
+      // 이번 달 이미 재서 접어 둔 채널(「+ 추가 측정」 전)은 세지 않음 (2026-12-05)
+      const grp = c.closest('.ch-group');
+      if (grp && grp.style.display === 'none') return;
       const max = Number(c.dataset.max) || 0;
       const n = String(c.value || '').split('/').filter(p => p.trim() !== '').length;
       add(t, max > 0 && n === max);
@@ -5603,7 +6012,8 @@ function updateFormProgressNow_() {
     const ty = el.id.replace('accCnt_', '');
     const on = st.types.indexOf(ty) >= 0;
     const p = st.per[ty];
-    el.textContent = on ? (p && p.total ? p.done + '/' + p.total : '') : '미포함';
+    el.textContent = on ? (p && p.total ? p.done + '/' + p.total : '')
+      : ((S.inspTypes || []).indexOf(ty) >= 0 ? '안 적으면 빠짐' : '미포함');
     el.classList.toggle('done', !!(on && p && p.total && p.done === p.total));
   });
 
@@ -5626,6 +6036,7 @@ function updateFormProgressNow_() {
 
   // 기본정보 한 줄 요약
   renderBasicSummary_();
+  if (typeof focusRestSummary_ === 'function') focusRestSummary_();   // 「나머지 항목」 줄의 X 개수 (2026-12-05)
 }
 
 /* 일자·시각·회차를 한 줄로 — 펼치지 않아도 맞는지 보입니다 */
@@ -5789,9 +6200,30 @@ function openSubmitSheet() {
     if (es && !es.value) L.push(row('#f59e0b', '처리결과(처리완료/미처리)를 고르지 않았습니다', target(es.closest('.fg') || es)));
   } else {
     L.push(row('#2563eb', '포함 구분: <b>' + (st.types.map(escT_).join(' + ') || '없음') + '</b>'));
+    const 중점화면 = typeof focusOn_ === 'function' && focusOn_();
+    if (중점화면) {
+      const fl = focusList_();
+      L.push(row('#2563eb', '방문 중점: <b>' + fl.map(f => FOCUS.icon[f] + ' ' + f).join(' + ') + '</b>'));
+      const 빠짐 = (S.inspTypes || []).filter(t => st.types.indexOf(t) < 0);
+      if (빠짐.length) L.push(row('#94a3b8', '안 적어서 제출에서 빠짐: ' + 빠짐.map(escT_).join(' · ')));
+      // 채널전류 월 1회 (3단계) — 막지 않고 알림
+      const chs = Array.from(document.querySelectorAll('#accBody_측정 input.ch-input'));
+      const chTyped = chs.some(c => String(c.value || '').trim());
+      if (chs.length && !chTyped && S.chMonth === false) {
+        L.push(row('#dc2626', '<b>채널전류 이번 달 필수 — 아직 안 잼</b> (월 1회)', target(chs[0].closest('.ch-group') || chs[0])));
+      } else if (chs.length && !chTyped && S.chMonth === null) {
+        L.push(row('#94a3b8', '채널전류 — 이번 달 잰 적이 있는지 확인 못 함(통신). 재셨으면 적어 주세요', target(chs[0].closest('.ch-group') || chs[0])));
+      }
+    }
     /* 포함했는데 하나도 안 적은 구분 (2026-11-26) — 새 점검은 전부 ☑ 로 시작하므로,
        안 한 구분을 그대로 두면 빈 판정이 O 로 채워져 「점검했고 이상 없음」 으로 기록됩니다. 막지는 않고 알립니다. */
-    untouchedTypes_().forEach(t => {
+    const 안적음 = untouchedTypes_();
+    if (중점화면 && 안적음.length) {   // 📐 측정이 중점인데 측정·기록을 하나도 안 적음 — ☑ 대신 중점에서 빼기 (한 줄로)
+      L.push('<li><span class="dot" style="background:#dc2626"></span><span><b>' + 안적음.map(escT_).join('·')
+        + '</b> — 📐 측정이 중점인데 하나도 안 적었습니다 (그대로 내면 <b>측정을 한 것</b>으로 기록)</span>'
+        + '<button type="button" class="go" onclick="dropFocusFromSheet_(\'측정\')">중점 빼기</button></li>');
+    }
+    if (!중점화면) 안적음.forEach(t => {
       L.push('<li><span class="dot" style="background:#dc2626"></span><span><b>' + escT_(t)
         + '</b> — 하나도 안 적었습니다. 안 했으면 ☑ 를 푸세요 (그대로 내면 <b>이 점검을 한 것</b>으로 기록'
         + (t === '열화상촬영' ? ')' : ' · 빈 판정은 O)') + '</span>'
@@ -5826,7 +6258,14 @@ function openSubmitSheet() {
      「적음」 = 판정 O/X/· 선택, 숫자·글 칸을 처음 값(주파수 60.0 같은 미리 채움)과 다르게 고침,
      그 구분 칸의 사진, 열화상은 사진·측정 개소·촬영일시. 미리 채운 기본값만 있는 칸은 안 적은 것으로 봅니다.
      ⚠️ 임시저장·수정 불러오기로 되살린 값은 처음 값과 달라 「적음」 으로 셉니다. */
+/* 경고용 — 중점 화면에서는 저절로 빠지는 구분(effectiveTypes_)을 빼고, 들어가는데 안 적은 것만 */
 function untouchedTypes_() {
+  const raw = untouchedRaw_();
+  if (typeof focusOn_ !== 'function' || !focusOn_()) return raw;
+  const eff = effectiveTypes_();
+  return raw.filter(t => eff.indexOf(t) >= 0 && t !== '월차점검');   // 월차 미선택은 아래 「판정 미선택 → O」 줄이 알림
+}
+function untouchedRaw_() {
   if (S.emergencyMode) return [];
   return (S.inspTypes || []).filter(t => {
     const body = document.getElementById('accBody_' + t);
@@ -5856,6 +6295,13 @@ function untouchedTypes_() {
       (S.photoMap[k] || []).length && body.querySelector('#cam_' + CSS.escape(k) + ', #cam_item_' + CSS.escape(k)));
     return !hasPhoto;
   });
+}
+function dropFocusFromSheet_(f) {
+  closeSubmitSheet();
+  const L = focusList_();
+  if (L.indexOf(f) >= 0 && L.length > 1) { L.splice(L.indexOf(f), 1); setFocus_(L, true); toast('중점에서 「' + f + '」 를 뺐습니다'); }
+  else if (L.length <= 1) { toast('중점은 하나 이상 남아야 합니다 — 다른 중점을 먼저 고르세요'); }
+  openSubmitSheet();
 }
 async function untickFromSheet_(t) {
   closeSubmitSheet();
@@ -6019,7 +6465,7 @@ function toast(msg, ms=3000) {
       파일을 그냥 더블클릭해서 열면(file://) 등록되지 않습니다 — 정상입니다.
    ───────────────────────────────────────────────────────── */
 (function () {
-  var BUILD = '584b8d81';
+  var BUILD = '21175e39';
   console.log('앱 버전', BUILD);
 
   if (!('serviceWorker' in navigator)) return;
