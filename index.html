@@ -3847,7 +3847,10 @@ let currentInspType = '월차점검';
    ══════════════════════════════════════════════════════════════ */
 const FOCUS = {
   names: ['측정', '부지', '전기실', '기타'],
-  icon:  { '측정': '📐', '부지': '🌿', '전기실': '⚡', '기타': '🔍' },
+  icon:  { '측정': '📐', '부지': '🌿', '전기실': '⚡', '기타': '🔍', '현장사진': '📷' },
+  /* 썬텍 OASIS 회차별 현장사진 6칸 (2026-12-05 · 계획/07-3) — 점검항목원장 P_OASIS 행.
+     중점과 상관없이 늘 맨 위에 펼치고, 매 회차 칸마다 사진 1장 이상 (photoNeed_) */
+  매번사진접두: 'V_OASIS_',
   // 육안 항목ID → 중점 (표에 없는 항목은 🔍 기타 — 버리지 않음)
   부지:   ['V_MODULE', 'V_STRUCT', 'V_SITE', 'V_WEED', 'V_JBOX'],
   전기실: ['V_INVERTER', 'V_PANEL'],
@@ -3861,6 +3864,7 @@ const FOCUS = {
 /** 육안 항목ID → '부지' | '전기실' | '기타' */
 function focusOfItem_(id) {
   id = String(id || '').trim();
+  if (id.indexOf(FOCUS.매번사진접두) === 0) return '현장사진';
   if (FOCUS.부지.indexOf(id) >= 0) return '부지';
   if (FOCUS.전기실.indexOf(id) >= 0) return '전기실';
   if (FOCUS.전기실접두.some(p => id.indexOf(p) === 0)) return '전기실';
@@ -3936,12 +3940,13 @@ function onSeqChange_() {
 
 /* 육안(월차점검) 항목 — 중점 묶음으로 그리기. 칸(id)은 예전과 같습니다 */
 function focusMonthlyHtml_(monthlySections) {
-  const groups = { '부지': [], '전기실': [], '기타': [] };
+  const groups = { '현장사진': [], '부지': [], '전기실': [], '기타': [] };
   Object.keys(monthlySections).forEach(sec => {
     monthlySections[sec].forEach(it => groups[focusOfItem_(it.항목ID)].push(it));
   });
   let h = '';
-  ['부지', '전기실', '기타'].forEach(g => {
+  /* 📷 현장사진(OASIS)은 applyFocus_ 가 「나머지」 로 옮기지 않으므로 늘 위에 보입니다 */
+  ['현장사진', '부지', '전기실', '기타'].forEach(g => {
     if (!groups[g].length) return;
     h += '<div class="fgrp" id="fgrp_' + g + '" data-f="' + g + '">'
        + '<div class="grp-t">' + FOCUS.icon[g] + ' ' + g + '</div>'
@@ -4149,6 +4154,8 @@ function chMonthMore_() { S.chMore = true; chMonthApply_(); }
 function photoNeed_(item) {
   if (!item) return 0;
   const base = Number(item.최소사진수) || 0;
+  /* OASIS 현장사진 6칸 — 회차·중점·판정과 상관없이 매번 1장 이상 (07-3). 긴급출동은 예전 그대로 */
+  if (!S.emergencyMode && String(item.항목ID || '').indexOf(FOCUS.매번사진접두) === 0) return Math.max(base, 1);
   const g = String(item.점검구분 || '').trim();
   const ox = ['OX', 'OX2', 'OX2_NA'].indexOf(item.입력유형) >= 0;
   if (S.emergencyMode || S.editing || !ox || (g !== '월차점검' && g !== 'ALL')) return base;
@@ -6501,7 +6508,7 @@ function toast(msg, ms=3000) {
       파일을 그냥 더블클릭해서 열면(file://) 등록되지 않습니다 — 정상입니다.
    ───────────────────────────────────────────────────────── */
 (function () {
-  var BUILD = '0b04e0ef';
+  var BUILD = 'a3b56604';
   console.log('앱 버전', BUILD);
 
   if (!('serviceWorker' in navigator)) return;
