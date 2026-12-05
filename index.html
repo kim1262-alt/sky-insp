@@ -196,6 +196,10 @@ textarea{min-height:72px;resize:vertical;}
 .fbar-b{display:grid;grid-template-columns:repeat(5,1fr);gap:.35rem;}
 .fchip{min-height:52px;border:1.5px solid var(--border);border-radius:10px;background:#f8fafc;font-size:.86rem;font-weight:700;color:var(--muted);cursor:pointer;padding:.15rem;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.05rem;white-space:nowrap;line-height:1.15;}
 .fchip i{font-style:normal;font-size:1.05rem;}
+.fchip .fdone{font-size:.68rem;font-weight:700;color:var(--ok);line-height:1;}
+.fchip.did:not(.on){background:#ecfdf5;border-color:#bbf7d0;}
+.fchip.on .fdone{color:#dcfce7;}
+.fbar-hint{font-size:.78rem;color:var(--muted);margin:-.25rem 0 .45rem;}
 .fchip.on{background:var(--pri);border-color:var(--pri);color:#fff;}
 .fchip.all{font-weight:600;font-size:.82rem;}
 .focus-mode .acc-sec.base .acc-check{display:none;}
@@ -1276,7 +1280,7 @@ async function openSite(no) {
   S.editing = null;              // 수정 모드 해제
   S.draftOff = false;            // 자동 임시저장 다시 켜기 (제출 뒤 꺼둔 것)
   S.siteInspections = [];        // 이번 달 제출 목록 (회차 선택용)
-  S.siteInspKnown = false; S.chMonth = null;   // 채널전류 월 1회 — 목록을 받기 전에는 「모름」 (2026-12-05)
+  S.siteInspKnown = false; S.chMonth = null; S.focusDone = {};   // 채널전류·이번 달 한 중점 월 1회 — 목록을 받기 전에는 「모름」 (2026-12-05)
   S.pendingDraft = null;         // 작성 중이던 초안
   S.emergencyMode = false;       // 긴급출동 모드 해제
   S.lastFormMode = null;
@@ -3886,11 +3890,12 @@ function focusBarHtml_() {
   let b = '';
   FOCUS.names.forEach(n => {
     b += '<button type="button" class="fchip" data-f="' + n + '" onclick="toggleFocus(\'' + n + '\')">'
-       + '<i>' + FOCUS.icon[n] + '</i>' + n + '</button>';
+       + '<i>' + FOCUS.icon[n] + '</i>' + n + '<small class="fdone" data-fd="' + n + '"></small></button>';
   });
   b += '<button type="button" class="fchip all" onclick="setFocusAll()"><i>✔</i>전체</button>';
   return '<div class="fbar" id="focusBar">'
     +   '<div class="fbar-t">이번 방문 중점 <span class="fbar-sub" id="focusSub"></span></div>'
+    +   '<div class="fbar-hint">방문회차마다 1가지씩 — ✓ 는 이번 달에 이미 한 중점</div>'
     +   '<div class="fbar-b">' + b + '</div>'
     +   '<input type="hidden" id="f_focus" value="">'
     + '</div>';
@@ -3978,6 +3983,13 @@ function applyFocus_(opt) {
   const L = focusList_();
   document.querySelectorAll('#focusBar .fchip[data-f]').forEach(b =>
     b.classList.toggle('on', !!el.value && L.indexOf(b.dataset.f) >= 0));
+  // 이번 달 이미 한 중점 ✓ (2026-12-05 사장님) — S.focusDone = {중점: 'M/D'}
+  const fd = S.focusDone || {};
+  document.querySelectorAll('#focusBar .fdone').forEach(sm => {
+    const d = fd[sm.dataset.fd];
+    sm.textContent = d ? '✓ ' + d : '';
+    sm.closest('.fchip').classList.toggle('did', !!d);
+  });
   const sub = document.getElementById('focusSub');
   if (sub) sub.textContent = S.editing
     ? (el.value ? '저장된 중점' : '기록 없음 — 고르면 함께 저장')
@@ -4058,6 +4070,16 @@ async function chMonthRefresh_() {
   const ym = (typeof seqYm_ === 'function') ? seqYm_() : '';
   const mine = list.filter(it => !it.점검일자 || !ym || String(it.점검일자).slice(0, 7) === ym);
   if (mine.some(it => it.채널 === true)) st = true;
+  /* 이번 달 이미 한 중점 — 방문중점 열(새 기록) · 옛 기록은 실측 채널값이 있으면 📐 측정으로 봄. 회차 보완으로 덧붙인 행(전체추정)은 안 셈.
+     수정 모드에서는 그 기록 자신도 목록에 있으므로 표시하지 않음 */
+  const done = {};
+  const md = ds => { const m = String(ds || '').match(/^\d{4}-(\d{2})-(\d{2})/); return m ? Number(m[1]) + '/' + Number(m[2]) : '함'; };
+  const mark = (f, ds) => { if (FOCUS.names.indexOf(f) >= 0 && !done[f]) done[f] = md(ds); };
+  if (!S.editing) mine.forEach(it => {
+    if (it.전체추정) return;
+    String(it.방문중점 || '').split('+').forEach(f => mark(f.trim(), it.점검일자));
+    if (it.채널 === true) mark('측정', it.점검일자);
+  });
   else if (S.siteInspKnown && mine.every(it => it.채널 === false)) st = false;
   if (st !== true) {
     try {
@@ -4071,9 +4093,23 @@ async function chMonthRefresh_() {
       if (has) st = true;
     } catch (_) {}
   }
+  // 아직 못 보낸 점검(대기함)의 중점도 ✓
+  if (!S.editing) {
+    try {
+      const q2 = await listStore(IDB_SUBMIT);
+      (q2 || []).forEach(it => {
+        const d = it && it.payload && it.payload.data;
+        if (!d || String(d.no) !== String(site.no)) return;
+        if (ym && String(d.점검일자 || '').slice(0, 7) !== ym) return;
+        String((d.items || {}).방문중점 || '').split('+').forEach(f => mark(f.trim(), d.점검일자));
+      });
+    } catch (_) {}
+  }
   if (S.currentSite !== site) return;
   const was = S.chMonth;
   S.chMonth = st;
+  S.focusDone = done;
+  if (typeof applyFocus_ === 'function' && document.getElementById('f_focus')) applyFocus_();
   if (st === false && was !== false && focusOn_() && document.getElementById('accBody_측정')) setAccOpen_('측정', true);
   chMonthApply_();
 }
@@ -6465,7 +6501,7 @@ function toast(msg, ms=3000) {
       파일을 그냥 더블클릭해서 열면(file://) 등록되지 않습니다 — 정상입니다.
    ───────────────────────────────────────────────────────── */
 (function () {
-  var BUILD = '21175e39';
+  var BUILD = '0b04e0ef';
   console.log('앱 버전', BUILD);
 
   if (!('serviceWorker' in navigator)) return;
