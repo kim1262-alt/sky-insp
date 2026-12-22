@@ -1346,10 +1346,12 @@ async function openSite(no) {
   document.body.style.overflow = 'hidden';
   switchMTab('info');
 
+  const stillHere = () => S.currentSite === site;   // 기다리는 사이 다른 발전소를 열었으면 무시
+
   // 작성 중이던 초안이 있으면 안내 (제출 대기 건이 있으면 그쪽이 우선)
   if (!S.pendingData) {
     loadDraft(siteNo).then(dr => {
-      if (!dr || !dr.data) return;
+      if (!stillHere() || !dr || !dr.data) return;
       S.pendingDraft = dr;
       renderDraftBanner(dr);
     });
@@ -1358,7 +1360,6 @@ async function openSite(no) {
   /* ── 설비정보 / 미결사항 / 제출 목록 — 받아둔 것 먼저, 서버 값은 뒤에서 (2026-09-06 · A-11)
      예전에는 받아둔 것이 있어도 서버 응답(느린 현장에서 최대 30초 × 3)을 차례로 기다린 뒤에야
      폼이 그려졌습니다. 이제 받아둔 것이 있으면 즉시 그리고, 서버 값이 【다를 때만】 다시 그립니다. */
-  const stillHere = () => S.currentSite === site;   // 기다리는 사이 다른 발전소를 열었으면 무시
 
   const cachedEquip = readCache_('equip_' + no);
   if (cachedEquip) S.currentEquip = cachedEquip;
@@ -1394,9 +1395,17 @@ async function openSite(no) {
   };
   const cachedInsp = readSiteInspectionsCache_(siteNo);   // 이번 달 것일 때만 값이 옵니다
   if (cachedInsp) applyInspList(cachedInsp);
+  S.siteInspFailed = null;
   fetchSiteInspections(siteNo).then(list => {
-    if (!cachedInsp || !sameJson_(list, cachedInsp)) applyInspList(list);
-  });
+    if (!stillHere()) return;
+    // 받아둔 목록이 있는데 서버가 빈 목록을 주면 「이번 달 0건」으로 확정하지 않고 받아둔 것을 지킵니다 (2026-12-22)
+    if (Array.isArray(list) && !list.length && Array.isArray(cachedInsp) && cachedInsp.length) {
+      S.siteInspFailed = String(siteNo);
+      console.warn('제출 목록 — 서버가 빈 목록을 줘 받아둔 것을 유지:', siteNo);
+      return;
+    }
+    if (!cachedInsp || !S.siteInspKnown || !sameJson_(list, cachedInsp)) applyInspList(list);
+  }).catch(e => { console.warn('제출 목록 받기 실패', e); S.siteInspFailed = String(siteNo); });
 
   showNoticeIfAny(site);
   if (typeof prefetchCheckItems === "function") prefetchCheckItems(site);
@@ -1410,7 +1419,8 @@ function renderSeqPicker(site) {
   const list = S.siteInspections || [];
 
   if (!list.length) {
-    el.innerHTML = total + ' <span style="color:var(--muted);font-size:.8rem;">· 이번 달 제출 이력 없음</span>';
+    const msg = S.siteInspKnown ? '· 이번 달 제출 이력 없음' : '· 제출 이력 확인 못 함';
+    el.innerHTML = total + ' <span style="color:var(--muted);font-size:.8rem;">' + msg + '</span>';
     return;
   }
 
@@ -1978,6 +1988,7 @@ async function resolveFault(faultId, status) {
         처리된 줄 알고 넘어가게 됐습니다. */
   const r = await api('updateFault', {faultId, 완료여부: status, 확인자: S.user?.name});
   if (r === null) return toast('📴 통신이 안 됩니다 — 연결된 곳에서 다시 처리해 주세요');
+  if (r && r.success === false) return toast('❌ 처리 실패: ' + (r.error || '서버 오류'));
 
   toast(status === '완료' ? '✅ 완료 처리됨' : '🔄 진행중으로 변경');
   const faults = await fetchPendingFaults(S.currentSite?.no);
@@ -2704,12 +2715,21 @@ function readSiteInspectionsCache_(no) {
  *  캐시에는 받은 달(ym)을 함께 남깁니다 (2026-09-06 · A-10).
  *  예전에는 달 표시가 없어, 지난달 말에 받아둔 목록으로 이번 달 첫 점검이 「3회차」가 됐습니다.
  */
-async function fetchSiteInspections(no) {
+async function fetchSiteInspections(no, ym) {
   if (!no) return [];
-  const r = await api('getSiteInspections', { no });
+  const targetYm = ym || (typeof seqYm_ === 'function' ? seqYm_() : curYm_());
+  const req = { no };
+  // 서버 점검기록표 탭 이름은 「점검기록표_YYYYMM」 — 화면 달(yyyy-MM)을 그대로 보내면 탭을 못 찾아
+  // 늘 빈 목록이 오고, 화면은 그것을 「이번 달 0건」으로 읽습니다 (2026-12-22 수정)
+  if (targetYm) req.yearMonth = String(targetYm).replace(/[^0-9]/g, '');
+  const r = await api('getSiteInspections', req);
   S.siteInspFailed = Array.isArray(r) ? null : String(no);   // 받기 실패 표시 — 빈 목록을 「이번 달 0건」 으로 읽지 않게 (2026-12-05)
   if (Array.isArray(r)) {
-    try { localStorage.setItem('insp_' + no, JSON.stringify({ ym: curYm_(), list: r })); } catch (_) {}
+    // 받아둔 목록이 있는데 서버가 빈 목록을 주면 캐시를 지우지 않습니다 (2026-12-22 — ✏️ 수정 버튼 소실)
+    const prev = readSiteInspectionsCache_(no);
+    if (!(r.length === 0 && Array.isArray(prev) && prev.length)) {
+      try { localStorage.setItem('insp_' + no, JSON.stringify({ ym: targetYm, list: r })); } catch (_) {}
+    }
     return r;
   }
   const cached = readSiteInspectionsCache_(no);
@@ -4006,10 +4026,10 @@ function applyFocus_(opt) {
     ? '항목 — 제목을 누르면 펼침 · 측정·기록·열화상은 적은 것만 제출에 들어갑니다'
     : '점검구분 — 체크 = 제출에 포함 · 제목 = 펼치기';
 
-  // 육안 묶음 — 중점은 「나머지」 위로, 아니면 「나머지」 안으로
+  // 육안 묶음 — 새 점검(focusOn_)에서만 중점은 「나머지」 위로, 아니면 「나머지」 안으로
   const rest = document.getElementById('fgrpRest');
   const restBody = document.getElementById('fgrpRestBody');
-  if (rest && restBody) {
+  if (rest && restBody && focusOn_()) {
     ['부지', '전기실', '기타'].forEach(f => {
       const g = document.getElementById('fgrp_' + f);
       if (!g) return;
@@ -4061,38 +4081,46 @@ function effectiveTypes_() {
     if ((t === '측정' || t === '기록') && L.indexOf('측정') >= 0) return true;
     return un.indexOf(t) < 0;
   });
-  return out.length ? out : types;
+  return out;
 }
 
 /* ── 3단계 · 채널전류 월 1회 ──────────────────────────────────
    S.chMonth : true 이번 달 이미 잼 · false 아직 안 잼 · null 모름(오프라인·옛 앱 캐시)
    서버 getSiteInspections_ 가 기록마다 「채널」(실측 채널값 있음)을 줍니다. 대기함(아직 못 보낸 점검)도 셉니다. */
+/* 점검일자 → 'yyyy-MM' — 2026-12-21 · 2026. 12. 21 · 2026/12/21 모두 읽습니다 (2026-12-22) */
+const inspYm_ = ds => {
+  const m = String(ds || '').match(/(\d{4})\s*[-./년]\s*(\d{1,2})/);
+  return m ? m[1] + '-' + String(m[2]).padStart(2, '0') : '';
+};
 async function chMonthRefresh_() {
   const site = S.currentSite;
   if (!site) return;
   let st = null;
   const list = S.siteInspections || [];
   const ym = (typeof seqYm_ === 'function') ? seqYm_() : '';
-  const mine = list.filter(it => !it.점검일자 || !ym || String(it.점검일자).slice(0, 7) === ym);
+  // 달을 글자로 잘라 비교하면 「2026. 12. 21」 같은 실측 행이 이번 달에서 빠져 「안 잼」 오판이 납니다 (2026-12-22)
+  const mine = list.filter(it => !it.점검일자 || !ym || inspYm_(it.점검일자) === ym);
   if (mine.some(it => it.채널 === true)) st = true;
   /* 이번 달 이미 한 중점 — 방문중점 열(새 기록) · 옛 기록은 실측 채널값이 있으면 📐 측정으로 봄. 회차 보완으로 덧붙인 행(전체추정)은 안 셈.
      수정 모드에서는 그 기록 자신도 목록에 있으므로 표시하지 않음 */
   const done = {};
-  const md = ds => { const m = String(ds || '').match(/^\d{4}-(\d{2})-(\d{2})/); return m ? Number(m[1]) + '/' + Number(m[2]) : '함'; };
+  const md = ds => { const m = String(ds || '').match(/(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]?\s*(\d{1,2})/); return m ? Number(m[2]) + '/' + Number(m[3]) : '함'; };
   const mark = (f, ds) => { if (FOCUS.names.indexOf(f) >= 0 && !done[f]) done[f] = md(ds); };
   if (!S.editing) mine.forEach(it => {
     if (it.전체추정) return;
     String(it.방문중점 || '').split('+').forEach(f => mark(f.trim(), it.점검일자));
     if (it.채널 === true) mark('측정', it.점검일자);
   });
-  else if (S.siteInspKnown && mine.every(it => it.채널 === false)) st = false;
+  // 「아직 안 잼」은 이번 달 기록이 실제로 있고, 달을 못 읽은 행이 없고, 모든 행에 실측 채널값이 없을 때만 (2026-12-22)
+  if (st !== true && S.siteInspKnown && mine.length && mine.length === list.length
+      && mine.every(it => it.채널 === false)) st = false;
   if (st !== true) {
     try {
       const q = await listStore(IDB_SUBMIT);
       const has = (q || []).some(it => {
         const d = it && it.payload && it.payload.data;
         if (!d || String(d.no) !== String(site.no)) return false;
-        if (ym && String(d.점검일자 || '').slice(0, 7) !== ym) return false;
+        if (ym && inspYm_(d.점검일자) !== ym) return false;
         return Object.keys(d.channels || {}).some(k => String(d.channels[k] || '').trim());
       });
       if (has) st = true;
@@ -4105,7 +4133,7 @@ async function chMonthRefresh_() {
       (q2 || []).forEach(it => {
         const d = it && it.payload && it.payload.data;
         if (!d || String(d.no) !== String(site.no)) return;
-        if (ym && String(d.점검일자 || '').slice(0, 7) !== ym) return;
+        if (ym && inspYm_(d.점검일자) !== ym) return;
         String((d.items || {}).방문중점 || '').split('+').forEach(f => mark(f.trim(), d.점검일자));
       });
     } catch (_) {}
@@ -4154,14 +4182,15 @@ function chMonthMore_() { S.chMore = true; chMonthApply_(); }
 function photoNeed_(item) {
   if (!item) return 0;
   const base = Number(item.최소사진수) || 0;
-  /* OASIS 현장사진 6칸 — 회차·중점·판정과 상관없이 매번 1장 이상 (07-3). 긴급출동은 예전 그대로 */
-  if (!S.emergencyMode && String(item.항목ID || '').indexOf(FOCUS.매번사진접두) === 0) return Math.max(base, 1);
-  const g = String(item.점검구분 || '').trim();
-  const ox = ['OX', 'OX2', 'OX2_NA'].indexOf(item.입력유형) >= 0;
-  if (S.emergencyMode || S.editing || !ox || (g !== '월차점검' && g !== 'ALL')) return base;
   if (!item.사진허용) return 0;
   const el = document.getElementById('item_' + item.항목ID);
   const v = el ? el.value : '';
+  if (v === '/') return 0;
+  /* OASIS 현장사진 6칸 — 회차·중점·판정과 상관없이 매번 1장 이상 (07-3). 긴급출동·수정 모드는 기존 사진이 서버에 있으므로 제외 */
+  if (!S.emergencyMode && !S.editing && String(item.항목ID || '').indexOf(FOCUS.매번사진접두) === 0) return Math.max(base, 1);
+  const g = String(item.점검구분 || '').trim();
+  const ox = ['OX', 'OX2', 'OX2_NA'].indexOf(item.입력유형) >= 0;
+  if (S.emergencyMode || S.editing || !ox || (g !== '월차점검' && g !== 'ALL')) return base;
   const bad = (v === 'X' || v === '△') ? 1 : 0;
   if (focusOfItem_(item.항목ID) === '부지' && focusList_().indexOf('부지') >= 0) return Math.max(base, bad);
   return bad;
@@ -5132,10 +5161,10 @@ function collectFormData() {
   // 수정 모드: 화면에서 짝을 못 찾은 옛 줄도 그대로 다시 보냅니다 · 다 지웠으면 빈 값으로 덮어씁니다
   if (S.editing && S.defectKeep && S.defectKeep.length) S.defectKeep.forEach(t => 불량.push(t));
   if (불량.length) items['불량내용'] = 불량.join('\n');
+  else if (S.editing && S.defectHad) items['불량내용'] = '';
   // 방문중점 (2026-12-05) — 점검기록표 「방문중점」 열. 수정 모드에서 옛 기록이라 비어 있으면 보내지 않음
   const ffocus = document.getElementById('f_focus');
   if (!S.emergencyMode && ffocus && ffocus.value) items['방문중점'] = ffocus.value;
-  else if (S.editing && S.defectHad) items['불량내용'] = '';
 
   // ── C-1: 호기·접속반별 값을 항목당 한 열로 묶습니다 ──
   //  예전에는 item_R_ACB_V_1, _2 … 가 각각 별도 열이 되어
@@ -6508,7 +6537,7 @@ function toast(msg, ms=3000) {
       파일을 그냥 더블클릭해서 열면(file://) 등록되지 않습니다 — 정상입니다.
    ───────────────────────────────────────────────────────── */
 (function () {
-  var BUILD = 'a3b56604';
+  var BUILD = '07336981';
   console.log('앱 버전', BUILD);
 
   if (!('serviceWorker' in navigator)) return;
