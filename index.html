@@ -251,6 +251,27 @@ textarea{min-height:72px;resize:vertical;}
 .pane.active{display:block;}
 
 /* 미결사항 배너 */
+.pb-st{display:inline-block;font-size:.74rem;font-weight:700;padding:.05rem .45rem;border-radius:6px;margin-right:.25rem;}
+.pb-st.new{background:#fee2e2;color:#b91c1c;} .pb-st.ing{background:#dbeafe;color:#1d4ed8;} .pb-st.done{background:#dcfce7;color:#166534;}
+.pb-kind{display:inline-block;font-size:.72rem;padding:.05rem .4rem;border-radius:6px;background:#f1f5f9;color:#475569;margin-right:.2rem;}
+.pb-memo{font-size:.84rem;color:#334155;background:#fff;border-left:3px solid #fdba74;padding:.25rem .5rem;margin:.2rem 0;border-radius:4px;}
+.pb-memo-in textarea{width:100%;min-height:64px;margin-top:.35rem;padding:.45rem;border:1.5px solid var(--border);border-radius:8px;font:inherit;font-size:.88rem;}
+.iss-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:.4rem;margin-bottom:.6rem;}
+.iss-sum div{border-radius:10px;padding:.55rem .4rem;text-align:center;font-size:.8rem;cursor:pointer;border:1.5px solid transparent;}
+.iss-sum b{display:block;font-size:1.35rem;}
+.iss-sum .on{border-color:var(--pri);}
+.iss-mgr{font-size:.8rem;color:#334155;margin-bottom:.6rem;line-height:1.7;}
+.iss-mgr span{display:inline-block;background:#f8fafc;border:1px solid var(--border);border-radius:6px;padding:0 .4rem;margin:0 .25rem .25rem 0;}
+.iss-flt{display:grid;grid-template-columns:1fr 1fr;gap:.4rem;margin-bottom:.6rem;}
+.iss-flt input,.iss-flt select{width:100%;padding:.45rem;border:1.5px solid var(--border);border-radius:8px;font-size:.85rem;}
+.iss-row{border-bottom:1px solid #f1f5f9;padding:.5rem .1rem;cursor:pointer;font-size:.86rem;}
+.iss-row:hover{background:#f8fafc;}
+.iss-row .t{display:flex;justify-content:space-between;gap:.5rem;}
+.iss-row .m{color:var(--muted);font-size:.78rem;margin-top:.15rem;}
+.iss-ed{background:#f8fafc;border-radius:8px;padding:.5rem;margin-top:.4rem;cursor:default;}
+.iss-ed .bt{display:grid;grid-template-columns:repeat(3,1fr);gap:.35rem;margin-bottom:.35rem;}
+.iss-ed textarea{width:100%;min-height:60px;padding:.45rem;border:1.5px solid var(--border);border-radius:8px;font:inherit;font-size:.86rem;}
+.iss-ed pre{white-space:pre-wrap;font:inherit;font-size:.8rem;color:#475569;margin:.35rem 0 0;max-height:9rem;overflow:auto;}
 .pending-banner{background:var(--warn-50);border:1.5px solid #fdba74;border-radius:12px;margin-bottom:.75rem;overflow:hidden;}
 .pb-hd{width:100%;display:flex;align-items:center;gap:.6rem;padding:.6rem .85rem;min-height:52px;border:none;background:none;cursor:pointer;text-align:left;font:inherit;}
 .pb-n{background:var(--warn);color:#fff;font-weight:800;font-size:.9rem;border-radius:999px;min-width:26px;height:26px;display:flex;align-items:center;justify-content:center;padding:0 8px;flex:none;}
@@ -383,6 +404,7 @@ input[type=number]{-moz-appearance:textfield;}
       <div class="tab active" onclick="switchTab('list')">📋 발전소 목록</div>
       <div class="tab" onclick="switchTab('mine')">🔍 내 점검</div>
       <div class="tab" id="tabAdmin" style="display:none;" onclick="switchTab('admin')">📊 현황</div>
+      <div class="tab" id="tabIssue" style="display:none;" onclick="switchTab('issue')">🧾 미처리</div>
     </div>
 
     <div class="pane active" id="pane-list">
@@ -434,6 +456,26 @@ input[type=number]{-moz-appearance:textfield;}
       </div>
       <div class="card"><div class="card-title">월간 점검 현황</div>
         <div id="adminContent"></div>
+      </div>
+    </div>
+
+    <!-- 🧾 미처리 현황 — 관리자만 (2026-12-23 · IssueBoard.js) -->
+    <div class="pane" id="pane-issue">
+      <div class="card"><div class="card-title">🧾 미처리 현황 <span style="font-weight:400;font-size:.78rem;color:var(--muted);">장애 + 특이사항</span></div>
+        <div id="issSum"></div>
+        <div class="iss-flt">
+          <input id="issQ" type="search" placeholder="🔍 발전소 이름·번호" onkeydown="if(event.key==='Enter')loadIssues()">
+          <select id="issSt" onchange="loadIssues()">
+            <option value="미완료">미처리+처리중</option>
+            <option value="미처리">미처리</option>
+            <option value="처리중">처리중</option>
+            <option value="완료">완료</option>
+            <option value="전체">전체</option>
+          </select>
+          <input id="issFrom" type="date" title="발생일 시작" onchange="loadIssues()">
+          <input id="issTo" type="date" title="발생일 끝" onchange="loadIssues()">
+        </div>
+        <div id="issList"></div>
       </div>
     </div>
   </div>
@@ -1246,6 +1288,7 @@ async function afterLogin(r, fromCache) {
   document.getElementById('mainApp').style.display = 'block';
   document.getElementById('hdUser').textContent = `${r.name} (${r.role})`;
   if (r.role === '관리자') document.getElementById('tabAdmin').style.display = '';
+  if (r.role === '관리자') document.getElementById('tabIssue').style.display = '';   // 🧾 미처리 현황 (2026-12-23)
   if (fromCache) toast('📴 오프라인 — 지난번 정보로 들어왔습니다');
   renderPrepInfo();
   requestPersistentStorage_();   // 기다리지 않음 — 저장소 보존 요청 (A-16)
@@ -2097,15 +2140,29 @@ function renderPendingBanner(faults) {
   /* 접이식 (2026-11-25 점검폼 v2 단계 7) — 머리 「(n) 전회차 미결사항 ▾」 를 누르면 펼칩니다.
        색은 주황 그대로 (주황 = 미결사항만). 버튼 높이 44px.
        ⚠️ 중첩 템플릿 리터럴을 쓰지 않고 조각을 이어 붙입니다. */
-  const items = faults.map(f =>
-      '<div class="pending-item">'
-    +   '<div>[' + escT_(f.발생일자) + '] ' + escT_(f.장애내용) + '</div>'
-    +   '<div style="color:var(--muted);font-size:.86rem;margin:.15rem 0 .4rem;">조치: ' + escT_(f.조치구분) + ' · 상태: ' + escT_(f.완료여부) + '</div>'
-    +   '<div style="display:grid;grid-template-columns:1fr 1fr;gap:.4rem;">'
-    +     '<button class="btn btn-ok btn-sm" style="width:100%;margin:0;" onclick="resolveFault(\'' + escAttr(f.faultId) + '\',\'완료\')">✅ 확인완료</button>'
-    +     '<button class="btn btn-out btn-sm" style="width:100%;margin:0;" onclick="resolveFault(\'' + escAttr(f.faultId) + '\',\'진행중\')">🔄 처리중</button>'
+  /* 상태(미처리/처리중)·구분(장애/특이사항)·최근 메모 한 줄 (2026-12-23 · IssueBoard.js)
+       옛 서버가 보낸 「미완료·진행중」 도 같은 말로 보여 줍니다. */
+  const items = faults.map((f, i) => {
+    const st = pendStatus_(f.상태 || f.완료여부);
+    const memo = String(f.최근메모 || '').trim();
+    const id = escAttr(f.faultId);
+    return '<div class="pending-item">'
+    +   '<div><span class="pb-st ' + (st === '처리중' ? 'ing' : 'new') + '">' + st + '</span>'
+    +     (f.구분 === '특이사항' ? '<span class="pb-kind">특이사항</span>' : '')
+    +     ' [' + escT_(f.발생일자) + '] ' + escT_(f.장애내용) + '</div>'
+    +   '<div style="color:var(--muted);font-size:.86rem;margin:.15rem 0 .2rem;">조치: ' + escT_(f.조치구분 || '-') + '</div>'
+    +   (memo ? '<div class="pb-memo">📝 ' + escT_(memo) + '</div>' : '')
+    +   '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:.4rem;margin-top:.35rem;">'
+    +     '<button class="btn btn-ok btn-sm" style="width:100%;margin:0;" onclick="resolveFault(\'' + id + '\',\'완료\')">✅ 완료</button>'
+    +     '<button class="btn btn-out btn-sm" style="width:100%;margin:0;" onclick="resolveFault(\'' + id + '\',\'처리중\')">🔄 처리중</button>'
+    +     '<button class="btn btn-out btn-sm" style="width:100%;margin:0;" onclick="togglePendMemo(' + i + ')">📝 메모</button>'
     +   '</div>'
-    + '</div>').join('');
+    +   '<div class="pb-memo-in" id="pendMemo_' + i + '" style="display:none;">'
+    +     '<textarea id="pendMemoTx_' + i + '" maxlength="500" placeholder="진행 상황을 적어 주세요 (예: 업체 방문 12/28 예정)"></textarea>'
+    +     '<button class="btn btn-ok btn-sm" style="width:100%;margin:.3rem 0 0;" onclick="savePendMemo(\'' + id + '\',' + i + ')">메모 저장</button>'
+    +   '</div>'
+    + '</div>';
+  }).join('');
   el.innerHTML =
       '<div class="pending-banner">'
     +   '<button type="button" class="pb-hd" onclick="this.parentElement.classList.toggle(\'open\')">'
@@ -2123,7 +2180,31 @@ async function resolveFault(faultId, status) {
   if (r === null) return toast('📴 통신이 안 됩니다 — 연결된 곳에서 다시 처리해 주세요');
   if (r && r.success === false) return toast('❌ 처리 실패: ' + (r.error || '서버 오류'));
 
-  toast(status === '완료' ? '✅ 완료 처리됨' : '🔄 진행중으로 변경');
+  toast(status === '완료' ? '✅ 완료 처리됨' : '🔄 처리중으로 변경');
+  const faults = await fetchPendingFaults(S.currentSite?.no);
+  renderPendingBanner(faults || []);
+}
+
+/* 미결 상태 이름 — 서버 issStatus_ 와 같은 규칙 (2026-12-23) */
+function pendStatus_(v) {
+  const s = String(v == null ? '' : v).replace(/\s/g, '');
+  if (s === '완료' || s === '처리완료' || s === '확인완료') return '완료';
+  if (s === '처리중' || s === '진행중') return '처리중';
+  return '미처리';
+}
+function togglePendMemo(i) {
+  const el = document.getElementById('pendMemo_' + i);
+  if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
+}
+/* 진행 메모 — 미결 처리처럼 서버에 바로 씁니다 (대기함 없음) */
+async function savePendMemo(faultId, i) {
+  const tx = document.getElementById('pendMemoTx_' + i);
+  const memo = String(tx?.value || '').trim();
+  if (!memo) return toast('메모를 적어 주세요');
+  const r = await api('updateFault', {faultId, 메모: memo});
+  if (r === null) return toast('📴 통신이 안 됩니다 — 연결된 곳에서 다시 남겨 주세요');
+  if (r && r.success === false) return toast('❌ 메모 저장 실패: ' + (r.error || '서버 오류'));
+  toast('📝 메모 남김');
   const faults = await fetchPendingFaults(S.currentSite?.no);
   renderPendingBanner(faults || []);
 }
@@ -5808,14 +5889,15 @@ async function flushQueue() {
     : `✅ ${uploaded}장 업로드 완료`, failed ? 5000 : 3000);
 }
 function switchTab(name) {
-  ['list','mine','admin'].forEach(t => {
+  ['list','mine','admin','issue'].forEach(t => {
     document.getElementById(`pane-${t}`)?.classList.toggle('active', t===name);
   });
   document.querySelectorAll('.tabs .tab').forEach((el, i) => {
-    el.classList.toggle('active', ['list','mine','admin'][i]===name);
+    el.classList.toggle('active', ['list','mine','admin','issue'][i]===name);
   });
   if (name === 'form') buildForm(currentInspType);
   if (name === 'admin') { loadCommonNotice(); loadAdminSummary(); }
+  if (name === 'issue') loadIssues();
   if (name === 'mine') loadMineSummary();
 }
 
@@ -6694,6 +6776,111 @@ function toast(msg, ms=3000) {
   clearTimeout(el._t);
   el._t = setTimeout(() => el.classList.remove('show'), ms);
 }
+
+/* ══════════════════════════════════════════════════════════════
+   🧾 미처리 현황 — 관리자 화면 (2026-12-23 · 서버 IssueBoard.js)
+   ──────────────────────────────────────────────────────────────
+   맨 위 상태별 건수(누르면 그 상태만) · 담당자별 미처리/처리중
+   아래 목록 — 줄을 누르면 펼쳐서 상태 바꾸기·메모 남기기
+   ⚠️ 서버가 관리자만 받습니다(ADMIN_ACTIONS). 대기함 없이 바로 씁니다.
+   ══════════════════════════════════════════════════════════════ */
+const ISSV = { list: [], open: '' };
+
+async function loadIssues() {
+  const box = document.getElementById('issList');
+  if (!box) return;
+  box.innerHTML = '<div style="padding:1rem;text-align:center;color:var(--muted);"><span class="spin"></span> 불러오는 중...</div>';
+  const q = {
+    발전소: document.getElementById('issQ')?.value || '',
+    상태:   document.getElementById('issSt')?.value || '미완료',
+    시작:   document.getElementById('issFrom')?.value || '',
+    끝:     document.getElementById('issTo')?.value || ''
+  };
+  const r = await api('issAdminList', q);
+  if (r === null) {
+    box.innerHTML = '<div style="padding:1rem;text-align:center;color:var(--ng);">✕ 못 받아왔습니다 — 통신이 되는 곳에서 다시 열어 주세요</div>';
+    return;
+  }
+  if (!r.success) { box.innerHTML = '<div style="padding:1rem;color:var(--ng);">' + escT_(r.error || '오류') + '</div>'; return; }
+  renderIssueSum_(r, q.상태);
+  ISSV.list = r.목록 || [];
+  renderIssueList_();
+}
+
+function renderIssueSum_(r, cur) {
+  const el = document.getElementById('issSum');
+  if (!el) return;
+  const s = r.상태별 || {};
+  const card = (k, bg, fg) => '<div class="' + (cur === k ? 'on' : '') + '" style="background:' + bg + ';color:' + fg + ';" onclick="issPick(\'' + k + '\')">'
+    + k + '<b>' + (s[k] || 0) + '</b></div>';
+  const mgr = Object.entries(r.담당자별 || {})
+    .sort((a, b) => (b[1].미처리 + b[1].처리중) - (a[1].미처리 + a[1].처리중))
+    .map(([n, c]) => '<span>' + escT_(n) + ' <b style="color:#b91c1c;">' + c.미처리 + '</b>/<b style="color:#1d4ed8;">' + c.처리중 + '</b></span>').join('');
+  el.innerHTML = '<div class="iss-sum">'
+    + card('미처리', '#fee2e2', '#b91c1c') + card('처리중', '#dbeafe', '#1d4ed8') + card('완료', '#dcfce7', '#166534')
+    + '</div>'
+    + (mgr ? '<div class="iss-mgr"><span style="background:none;border:none;padding:0;">담당자별 <b style="color:#b91c1c;">미처리</b>/<b style="color:#1d4ed8;">처리중</b></span><br>' + mgr + '</div>' : '');
+}
+
+function issPick(st) {
+  const sel = document.getElementById('issSt');
+  if (sel) sel.value = (sel.value === st) ? '미완료' : st;
+  loadIssues();
+}
+
+function renderIssueList_() {
+  const box = document.getElementById('issList');
+  if (!ISSV.list.length) { box.innerHTML = '<div style="padding:1rem;text-align:center;color:var(--muted);">해당하는 건이 없습니다.</div>'; return; }
+  box.innerHTML = '<div style="font-size:.78rem;color:var(--muted);margin-bottom:.3rem;">' + ISSV.list.length + '건 · 줄을 누르면 상태·메모</div>'
+    + ISSV.list.map((x, i) => {
+      const cls = x.상태 === '처리중' ? 'ing' : (x.상태 === '완료' ? 'done' : 'new');
+      const open = ISSV.open === x.id;
+      return '<div class="iss-row" onclick="issToggle(' + i + ')">'
+        + '<div class="t"><span><span class="pb-st ' + cls + '">' + escT_(x.상태) + '</span>'
+        +   (x.구분 === '특이사항' ? '<span class="pb-kind">특이사항</span>' : '')
+        +   '<b>' + escT_(x.name || x.no) + '</b></span>'
+        +   '<span style="white-space:nowrap;color:' + ((x.경과일 || 0) >= 14 && x.상태 !== '완료' ? 'var(--ng)' : 'var(--muted)') + ';font-size:.8rem;">'
+        +   (x.경과일 == null ? '' : x.경과일 + '일') + '</span></div>'
+        + '<div>' + escT_(String(x.내용 || '').split('\n')[0]) + '</div>'
+        + '<div class="m">' + escT_(x.발생일자 || '') + ' · 담당 ' + escT_(x.담당자 || '-')
+        +   (x.최근메모 ? ' · 📝 ' + escT_(x.최근메모) : '') + '</div>'
+        + (open ? issEditor_(x, i) : '')
+        + '</div>';
+    }).join('');
+}
+
+function issEditor_(x, i) {
+  const btn = (st, cls) => '<button class="btn ' + cls + ' btn-sm" style="width:100%;margin:0;" onclick="event.stopPropagation();issSave(' + i + ',\'' + st + '\')"'
+    + (x.상태 === st ? ' disabled' : '') + '>' + st + '</button>';
+  return '<div class="iss-ed" onclick="event.stopPropagation()">'
+    + '<div class="bt">' + btn('미처리', 'btn-out') + btn('처리중', 'btn-out') + btn('완료', 'btn-ok') + '</div>'
+    + '<textarea id="issMemo_' + i + '" maxlength="500" placeholder="진행 메모 (남기면 맨 위에 「날짜 이름:」 으로 붙습니다)"></textarea>'
+    + '<button class="btn btn-pri btn-sm" style="width:100%;margin:.3rem 0 0;" onclick="event.stopPropagation();issSave(' + i + ',\'\')">📝 메모 저장</button>'
+    + '<div style="font-size:.76rem;color:var(--muted);margin-top:.35rem;">'
+    +   escT_(x.구분) + ' · ' + escT_(x.id) + (x.조치구분 ? ' · 조치 ' + escT_(x.조치구분) : '')
+    +   (x.조치내용 ? '<br>조치내용: ' + escT_(x.조치내용) : '')
+    +   (x.상태변경일시 ? '<br>상태 바꾼 때: ' + escT_(x.상태변경일시) : '') + '</div>'
+    + (x.메모 ? '<pre>' + escT_(x.메모) + '</pre>' : '')
+    + '</div>';
+}
+
+function issToggle(i) {
+  const x = ISSV.list[i];
+  ISSV.open = (ISSV.open === x.id) ? '' : x.id;
+  renderIssueList_();
+}
+
+async function issSave(i, st) {
+  const x = ISSV.list[i];
+  const memo = String(document.getElementById('issMemo_' + i)?.value || '').trim();
+  if (!st && !memo) return toast('메모를 적어 주세요');
+  const r = await api('issUpdate', { id: x.id, 상태: st, 메모: memo });
+  if (r === null) return toast('📴 통신이 안 됩니다 — 다시 해 주세요');
+  if (!r.success) return toast('❌ ' + (r.error || '저장 실패'));
+  toast(st ? '상태를 「' + st + '」 로 바꿨습니다' : '📝 메모 남김');
+  ISSV.open = x.id;
+  loadIssues();
+}
 </script>
 <script>
 /* ── 서비스 워커 등록 ───────────────────────────────────────
@@ -6702,7 +6889,7 @@ function toast(msg, ms=3000) {
       파일을 그냥 더블클릭해서 열면(file://) 등록되지 않습니다 — 정상입니다.
    ───────────────────────────────────────────────────────── */
 (function () {
-  var BUILD = 'd006b31f';
+  var BUILD = 'ca9bfe57';
   try { window.앱빌드 = BUILD; } catch (_) {}   /* 앱 기록에 판 번호를 남깁니다 (2026-12-23) */
   console.log('앱 버전', BUILD);
 
