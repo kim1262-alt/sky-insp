@@ -563,6 +563,136 @@ var INJECTED_TOKEN = (function () {
 })();
 </script>
 <script>
+/* ══ 앱 기록 (2026-12-23 · 태스크 #3) ═════════════════════════════════
+   현장에서 「앱이 닫힌다」 는 보고를 설명만으로는 좁히지 못해, 앱이 스스로 남기게 합니다.
+     · 최근 동작(누른 버튼·바꾼 칸 이름)·화면·오류·멈춤을 이 기기에 60줄까지 (localStorage 'appLog')
+     · 1초마다 멈춤 감시, 10초마다 숨표(메모리·칸 수·화면) — 죽기 직전 상태를 봅니다
+     · 다음에 켤 때 지난 실행이 「숨김·닫힘」 없이 끝났으면 비정상 종료로 보고, 로그인 뒤 서버에 한 번 보냅니다
+   ⚠️ 점검 값·사진·토큰은 담지 않습니다. 버튼 글자·함수 이름·칸 id 만 남깁니다.
+   ⚠️ 이 부품의 오류가 앱을 멈추면 안 되므로 전부 try 로 감쌉니다. */
+var 앱기록_키 = 'appLog', 앱기록_숨표키 = 'appLogHb', 앱기록_사고키 = 'appLogCrash', 앱기록_최대 = 60;
+var 앱기록_화면 = '시작', 앱기록_마지막 = '';
+function 앱기록읽기_() {
+  try { var L = JSON.parse(localStorage.getItem(앱기록_키) || '[]'); return Array.isArray(L) ? L : []; } catch (_) { return []; }
+}
+function 앱기록_(종류, 내용) {
+  try {
+    var L = 앱기록읽기_();
+    L.push({ t: Date.now(), k: String(종류).slice(0, 12), v: String(내용 == null ? '' : 내용).slice(0, 160) });
+    if (L.length > 앱기록_최대) L = L.slice(L.length - 앱기록_최대);
+    localStorage.setItem(앱기록_키, JSON.stringify(L));
+  } catch (_) {}
+}
+function 앱기록화면_(이름) {
+  try { 앱기록_화면 = String(이름 || ''); 앱기록_('화면', 앱기록_화면); 앱기록숨표_(); } catch (_) {}
+}
+function 앱기록판_() {
+  var v = '';
+  try { v = localStorage.getItem('serverVer') || ''; } catch (_) {}
+  return (window.앱빌드 ? 'PWA ' + window.앱빌드 : 'GAS') + (v ? ' · 서버 ' + v : '');
+}
+function 앱기록숨표_() {
+  try {
+    var mb = (window.performance && performance.memory) ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1;
+    var site = '';
+    try { site = (S && S.currentSite) ? String(S.currentSite.no || '') : ''; } catch (_) {}
+    localStorage.setItem(앱기록_숨표키, JSON.stringify({
+      t: Date.now(), mb: mb, dom: document.getElementsByTagName('*').length, s: 앱기록_화면, site: site
+    }));
+  } catch (_) {}
+}
+/* 지난 실행 확인 — 마지막 줄이 숨김·닫힘이 아니면 화면이 보이는 채로 끝난 것입니다 (강제 종료·멈춤) */
+(function () {
+  try {
+    var L = 앱기록읽기_();
+    var last = L.length ? L[L.length - 1] : null;
+    if (last && last.k !== '숨김' && last.k !== '닫힘') {
+      var hb = null;
+      try { hb = JSON.parse(localStorage.getItem(앱기록_숨표키) || 'null'); } catch (_) {}
+      localStorage.setItem(앱기록_사고키, JSON.stringify({ 끝: last, 숨표: hb, 최근: L.slice(-20) }));
+      앱기록_('지난종료', '비정상 · 마지막 ' + last.k + ' ' + last.v
+        + (hb ? ' · 메모리 ' + hb.mb + 'MB · 칸 ' + hb.dom + ' · ' + hb.s : ''));
+    }
+  } catch (_) {}
+  /* 판 번호(PWA 빌드 번호)는 문서 끝에서 정해지므로, 다 읽힌 뒤에 시작 줄을 남깁니다 */
+  var 시작줄 = function () {
+    try {
+      var ua = (navigator.userAgent.match(/Android [\d.]+|iPhone OS [\d_]+|Windows NT [\d.]+/) || [''])[0];
+      앱기록_('시작', ua + ' · ' + 앱기록판_());
+    } catch (_) {}
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', 시작줄); else setTimeout(시작줄, 0);
+})();
+document.addEventListener('click', function (e) {
+  try {
+    var b = e.target && e.target.closest && e.target.closest('button,a,[onclick],.fchip,.ch-cell,.ox-btn');
+    if (!b) return;
+    var oc = String(b.getAttribute('onclick') || '').split('(')[0].trim().slice(0, 30);
+    var tx = String(b.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    앱기록_마지막 = tx || oc;
+    앱기록_('누름', tx + (oc ? ' [' + oc + ']' : ''));
+  } catch (_) {}
+}, true);
+document.addEventListener('change', function (e) {
+  try { var t = e.target; if (t && t.id) 앱기록_('칸', t.id); } catch (_) {}   // 값은 남기지 않습니다
+}, true);
+document.addEventListener('visibilitychange', function () {
+  앱기록_(document.visibilityState === 'hidden' ? '숨김' : '보임', 앱기록_화면);
+  if (document.visibilityState === 'hidden') 앱기록숨표_();
+});
+window.addEventListener('pagehide', function () { 앱기록_('닫힘', 앱기록_화면); });
+window.addEventListener('error', function (e) {
+  try { 앱기록_('오류', String(e.message || '') + ' @' + String(e.filename || '').split('/').pop() + ':' + (e.lineno || '')); } catch (_) {}
+});
+window.addEventListener('unhandledrejection', function (e) {
+  try { var r = e && e.reason; 앱기록_('오류', 'promise: ' + String((r && (r.message || r)) || '')); } catch (_) {}
+});
+/* 멈춤 감시 — 1초 타이머가 3초 넘게 늦으면 화면이 그만큼 굳었던 것입니다 (iOS 포함).
+   안드로이드 크롬은 브라우저가 알려 주는 긴 작업(1초 이상)도 따로 남깁니다. */
+(function () {
+  var 전 = Date.now(), 틱 = 0, 보였나 = document.visibilityState === 'visible';
+  setInterval(function () {
+    try {
+      var 지금 = Date.now(), 보임 = document.visibilityState === 'visible';
+      if (보였나 && 보임 && 지금 - 전 > 4000) { 앱기록_('멈춤', Math.round((지금 - 전 - 1000) / 1000) + '초 · ' + 앱기록_화면 + ' · 직전 ' + 앱기록_마지막); 앱기록숨표_(); }
+      전 = 지금; 보였나 = 보임;
+      if (보임 && ++틱 % 10 === 0) 앱기록숨표_();
+    } catch (_) {}
+  }, 1000);
+  try {
+    if (window.PerformanceObserver && (PerformanceObserver.supportedEntryTypes || []).indexOf('longtask') >= 0) {
+      new PerformanceObserver(function (list) {
+        list.getEntries().forEach(function (x) {
+          if (x.duration >= 1000) 앱기록_('긴작업', Math.round(x.duration) + 'ms · ' + 앱기록_화면 + ' · 직전 ' + 앱기록_마지막);
+        });
+      }).observe({ entryTypes: ['longtask'] });
+    }
+  } catch (_) {}
+})();
+/* 로그인 풀림도 남깁니다 — forceRelogin 은 PWA 빌드가 통째로 바꿔 끼우므로 원본을 고치지 않고 겉에서 감쌉니다 */
+(function () {
+  function 감싸기() {
+    try {
+      var o = window.forceRelogin;
+      if (typeof o !== 'function' || o.앱기록) return;
+      var w = function (msg) { 앱기록_('로그인풀림', String(msg || '').slice(0, 60)); return o.apply(this, arguments); };
+      w.앱기록 = true;
+      window.forceRelogin = w;
+    } catch (_) {}
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', 감싸기);
+  else setTimeout(감싸기, 0);
+})();
+/** 지난번 비정상 종료 기록을 서버(점검데이터 `_앱기록` 탭)로 한 번 보냅니다 — 성공하면 지웁니다 */
+async function 앱기록보내기_() {
+  try {
+    var s = localStorage.getItem(앱기록_사고키);
+    if (!s || !S.isOnline) return;
+    var r = await api('reportAppLog', { log: s.slice(0, 8000), ver: 앱기록판_() });
+    if (r && r.success) localStorage.removeItem(앱기록_사고키);
+  } catch (_) {}
+}
+
 function handleSmartInput(el) {
   if (!el) return;
   let v = el.value;
@@ -1124,6 +1254,7 @@ async function afterLogin(r, fromCache) {
      전송 토스트가 곧바로 덮어쓰지 않도록, 경고를 띄운 경우에만 전송을 잠깐 늦춥니다. */
   const warned = await warnForeignQueue_(r.name);
   setTimeout(() => autoFlushSubmits(), warned ? 4500 : 0);   // 로그인 직후 대기 제출 자동 전송
+  setTimeout(앱기록보내기_, 6000);   // 지난번 비정상 종료 기록 보내기 (2026-12-23 · 태스크 #3)
 }
 
 /* ── 저장소 영구 보존 요청 (2026-09-06 · A-16) ─────────────────────────
@@ -1273,6 +1404,7 @@ function filterSites(kw) {
 async function openSite(no) {
   const site = S.sites.find(s => s.no == no);
   if (!site) return;
+  앱기록화면_('발전소 ' + no);
   S.currentSite = site;
   S.currentEquip = null;
   S.photoMap = {}; S.thermalRows = null;
@@ -1954,6 +2086,7 @@ function renderCommonNoticePreview(data) {
 }
 
 function closeModal() {
+  앱기록화면_('목록');
   document.getElementById('inspModal').classList.remove('show');
   document.body.style.overflow = '';
   S.editing = null;   // 수정 모드가 다음 발전소로 새어나가지 않게 정리
@@ -3162,6 +3295,25 @@ async function showExtraType(t) {
   if (S.extraTypesShown.indexOf(t) < 0) S.extraTypesShown.push(t);
   await selectInspType(t);
 }
+/* 숫자반복 칸을 처음에 몇 개 그릴지 (2026-12-23 · 태스크 #3)
+     스트링 인버터 누적발전량(R_INV_KWH_S)은 설비정보의 인버터 대수만큼 처음부터 그립니다.
+     예전에는 1호기 칸 하나만 그려 「+ 추가」 를 대수만큼 눌러야 했습니다.
+     · 대수를 모르면(설비정보에 인버터가 없으면 서버가 1 을 줍니다) 지금처럼 1칸 + 「+ 추가」
+     · 저장은 그대로 — collectFormData 가 「값1 | 값2 | …」 로 모으고 뒤쪽 빈칸은 버립니다.
+       그래서 9칸 중 7칸만 적어도 7개로 저장되고, 7개짜리 옛 기록도 앞 7칸에 채워져 열립니다.
+     · 「+ 추가」·「− 제거」 는 그대로 둡니다 (대장보다 실제가 많거나 적을 때). */
+var NUMSET_AUTO_IDS = ['R_INV_KWH_S'];
+var NUMSET_AUTO_MAX = 30;    // collectFormData 가 모으는 한도와 같게
+function numSetStartHtml_(item, equip) {
+  let n = 1;
+  if (NUMSET_AUTO_IDS.indexOf(String(item.항목ID || '')) >= 0) {
+    const 대수 = Number((equip || {}).인버터수량) || 0;
+    if (대수 > 1) n = Math.min(대수, NUMSET_AUTO_MAX);
+  }
+  let h = '';
+  for (let i = 1; i <= n; i++) h += renderNumSet(item.항목ID, i, item.단위);
+  return h;
+}
 function buildSectionHtml(inspType, site, equip, isLow, isSub, sections) {
   let html = '';
   if (inspType === '열화상촬영') {
@@ -3287,7 +3439,7 @@ function buildSectionHtml(inspType, site, equip, isLow, isSub, sections) {
               onclick="addNumSet('${idA}','${nameA}','${unitA}')">+ 추가</button><button type="button" class="btn-chip ng" onclick="removeNumSet('${idA}','${nameA}')">− 제거</button>
           </div>
           <div id="num_wrap_${idA}">
-            ${renderNumSet(item.항목ID, 1, item.단위)}
+            ${numSetStartHtml_(item, equip)}
           </div>`;
         } else if (t === '숫자') {
           html += `<div class="fg"><label>${nameT}${unit}</label>
@@ -5795,6 +5947,18 @@ async function renderDeviceStatus() {
     }
   }
 
+  // 🧾 최근 앱 기록 (2026-12-23 · 태스크 #3) — 앱이 닫혔을 때 무엇을 하던 중이었는지 봅니다. 값은 담겨 있지 않습니다
+  if (typeof 앱기록읽기_ === 'function') {
+    const 기록 = 앱기록읽기_().slice(-30).reverse();
+    if (기록.length) {
+      html += '<details style="margin-top:.6rem;border-top:1px solid var(--border);padding-top:.5rem;">'
+            + '<summary style="cursor:pointer;font-size:.82rem;font-weight:700;">🧾 최근 앱 기록 (' + 기록.length + '줄)</summary>'
+            + '<div style="font-size:.74rem;line-height:1.5;margin-top:.4rem;font-family:ui-monospace,monospace;word-break:break-all;">'
+            + 기록.map(x => escT_(fmtWhen(x.t) + ':' + String(new Date(x.t).getSeconds()).padStart(2, '0') + ' ' + x.k + ' ' + x.v)).join('<br>')
+            + '</div></details>';
+    }
+  }
+
   /* ── 🧰 이 기기 초기화 — 관리자에게만 보입니다 ─────────────
      점검원 화면에는 안 나옵니다. 현장에서는 서버에 들어갔는지
      확인할 방법이 없어, 아직 안 올라간 점검을 지워버릴 수 있습니다. */
@@ -5995,6 +6159,7 @@ function toggleMgr(gi) {
 }
 
 function switchMTab(name) {
+  앱기록화면_(name === 'form' ? '점검표' : name === 'np' ? '명판사진' : '기본정보');
   // 사진 탭 제거 후 기본정보 / 점검폼 2개만 남았습니다 (H-3)
   ['info','form','np'].forEach(t => {          // np = 📷 명판 사진 (2026-11-15)
     document.getElementById(`mt-${t}`)?.classList.toggle('active', t===name);
@@ -6537,7 +6702,8 @@ function toast(msg, ms=3000) {
       파일을 그냥 더블클릭해서 열면(file://) 등록되지 않습니다 — 정상입니다.
    ───────────────────────────────────────────────────────── */
 (function () {
-  var BUILD = '07336981';
+  var BUILD = 'd006b31f';
+  try { window.앱빌드 = BUILD; } catch (_) {}   /* 앱 기록에 판 번호를 남깁니다 (2026-12-23) */
   console.log('앱 버전', BUILD);
 
   if (!('serviceWorker' in navigator)) return;
@@ -6548,10 +6714,21 @@ function toast(msg, ms=3000) {
   var had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', function () {
     if (had && typeof toast === 'function') toast('🔄 새 버전이 준비됐습니다. 앱을 다시 켜주세요');
+    if (typeof 앱기록_ === 'function') 앱기록_('새판', '서비스워커 교체' + (had ? '' : ' (첫 설치)'));
   });
 
   window.addEventListener('load', function () {
     navigator.serviceWorker.register('./sw.js')
+      .then(function (r) {
+        try {
+          r.addEventListener('updatefound', function () {
+            var w = r.installing;
+            if (typeof 앱기록_ === 'function') 앱기록_('새판', '받는 중');
+            if (w) w.addEventListener('statechange', function () { if (typeof 앱기록_ === 'function') 앱기록_('새판', w.state); });
+          });
+        } catch (_) {}
+        return r;
+      })
       .then(function (r) { console.log('서비스 워커 등록됨', r.scope); })
       .catch(function (e) { console.warn('서비스 워커 등록 실패', e.message); });
   });
