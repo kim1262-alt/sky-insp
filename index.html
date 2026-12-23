@@ -725,6 +725,30 @@ window.addEventListener('unhandledrejection', function (e) {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', 감싸기);
   else setTimeout(감싸기, 0);
 })();
+/* 로그인 화면으로 튕기기 전에 임시저장부터 끝냅니다 (2026-12-23 · 지시문 16)
+   빠른 길에서는 로그인 확인 전에 점검 입력을 시작할 수 있고, 그 사이 어떤 요청이든 「로그인 필요」 를 받으면
+   api() 가 forceRelogin 을 부릅니다. 원본(build.js 가 통째로 바꿔 끼움)을 고치지 않고 겉에서 감쌉니다. */
+(function () {
+  function 감싸기() {
+    try {
+      var o = window.forceRelogin;
+      if (typeof o !== 'function' || o.초안먼저) return;
+      var w = function () {
+        var self = this, args = arguments;
+        try { clearTimeout(_draftTimer); } catch (_) {}
+        return Promise.resolve()
+          .then(function () { return saveDraftNow(); })
+          .catch(function () {})
+          .then(function () { return o.apply(self, args); });
+      };
+      w.초안먼저 = true;
+      w.앱기록 = o.앱기록;
+      window.forceRelogin = w;
+    } catch (_) {}
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', 감싸기);
+  else setTimeout(감싸기, 0);
+})();
 /** 지난번 비정상 종료 기록을 서버(점검데이터 `_앱기록` 탭)로 한 번 보냅니다 — 성공하면 지웁니다 */
 async function 앱기록보내기_() {
   try {
@@ -1040,6 +1064,9 @@ async function autoFlushSubmits(quiet) {
   const R = { ok: 0, fail: 0, photoOk: 0, photoFail: 0, lastInspId: '', error: '', skipped: false };
   if (_flushing) { R.skipped = true; return R; }
   if (!S.isOnline) { R.skipped = true; R.error = '오프라인'; return R; }
+  /* 로그인 확인 전(빠른 길)·로그아웃 상태에서는 보내지 않습니다 (2026-12-23 · 지시문 16)
+     막힌 토큰으로 보내면 서버가 거절하고 로그인 화면으로 튕깁니다. 확인 뒤 로그인뒤전송_ 이 다시 부릅니다. */
+  if (S.loginPending || !S.user) { R.skipped = true; R.error = '로그인 확인 중'; return R; }
 
   _flushing = true;
   await 화면잡기_();            /* 보내는 동안 화면이 안 꺼지게 */
@@ -1162,6 +1189,59 @@ async function autoFlushSubmits(quiet) {
     화면놓기_();                /* 다 보냈으면 화면을 놓아 줍니다 — 배터리 */
   }
 }
+/* ══ 앱 켜기 (2026-12-23 · 지시문 16 · 태스크 #8) ══════════════════════════
+   예전: loginByToken 응답(PC 에서 2.5~5.6초, 신호가 약하면 30초)을 기다린 뒤에야 받아 둔 목록을 그렸습니다.
+   지금: 전에 이 토큰으로 로그인한 적이 있으면(saved.token === token) 저장된 정보로 바로 들어가 받아 둔 목록을 그리고,
+         로그인 확인은 뒤에서 합니다(뒤로그인결과_). 하나라도 안 맞으면 예전 흐름 그대로 —
+         다른 사람의 링크로 들어왔을 때 앞 사람 화면이 뜨면 안 되기 때문입니다.
+   ⚠️ 「유효하지 않은 토큰」 일 때만 로그아웃합니다. 서버 오류(E-RT)·시트 없음 같은 서버 사정으로는
+      토큰을 지우지 않습니다 — 서버가 잠깐 아파도 점검원이 로그아웃되던 길을 막았습니다. */
+const 막힌토큰_문구 = '유효하지 않은 토큰';   // ⚠️ Code.js loginByToken_ 의 문구와 같아야 합니다 — 한쪽을 바꾸면 같이 바꾸세요
+function 토큰막힘_(r) {
+  return !!(r && r.success === false && String(r.error || '').indexOf(막힌토큰_문구) >= 0);
+}
+
+/* ── 앱 켜기 시간 기록 — 고치기 전/후를 같은 폰에서 재려고 둡니다 ──────────────
+   「내 점검 → 이 기기 상태」 에 최근 기록과 방식별 평균이 보입니다.
+   시간은 화면을 열기 시작한 때(performance.now 의 0)부터 잽니다.
+   'startMode' = 'old' 이면 다음 켤 때 예전 방식(로그인 응답을 기다림)으로 켭니다 — 비교용 */
+const 켜기기록_키 = 'startTimes', 켜기방식_키 = 'startMode';
+const 켜기기록_ = { id: Date.now(), t: Date.now(), 방식: '', 길: '', 목록: 0, 출처: '', 로그인: 0, 결과: '' };
+function 켜기방식_() { try { return localStorage.getItem(켜기방식_키) === 'old' ? 'old' : 'new'; } catch (_) { return 'new'; } }
+function 켜기방식바꾸기_() {
+  try { localStorage.setItem(켜기방식_키, 켜기방식_() === 'old' ? 'new' : 'old'); } catch (_) {}
+  toast(켜기방식_() === 'old' ? '다음에 켤 때 옛 방식(로그인 기다림)으로 켭니다' : '다음에 켤 때 새 방식으로 켭니다', 4000);
+  if (typeof loadMineSummary === 'function') loadMineSummary();
+}
+function 켜기기록읽기_() {
+  try { const L = JSON.parse(localStorage.getItem(켜기기록_키) || '[]'); return Array.isArray(L) ? L : []; } catch (_) { return []; }
+}
+function 켜기기록저장_() {
+  try {
+    if (!켜기기록_.길) return;
+    let L = 켜기기록읽기_().filter(x => x && x.id !== 켜기기록_.id);
+    L.push(Object.assign({}, 켜기기록_));
+    if (L.length > 20) L = L.slice(L.length - 20);
+    localStorage.setItem(켜기기록_키, JSON.stringify(L));
+  } catch (_) {}
+}
+function 켜기목록표시_(출처) {
+  if (켜기기록_.목록) return;
+  try {
+    켜기기록_.목록 = Math.round(performance.now());
+    켜기기록_.출처 = 출처 || '';
+    켜기기록저장_();
+    if (typeof 앱기록_ === 'function') 앱기록_('켜기', 켜기기록_.방식 + '·' + 켜기기록_.길 + ' 목록 ' + 켜기기록_.목록 + 'ms ' + 켜기기록_.출처);
+  } catch (_) {}
+}
+function 켜기로그인표시_(결과) {
+  try {
+    켜기기록_.로그인 = Math.round(performance.now());
+    켜기기록_.결과 = 결과 || '';
+    켜기기록저장_();
+  } catch (_) {}
+}
+
 async function appInit() {
   try { await initIDB(); } catch(e) { console.warn('IDB init fail', e); }
   cleanupOldDrafts(7);   // 오래된 임시저장 정리 (기다리지 않음)
@@ -1171,21 +1251,45 @@ async function appInit() {
       ? INJECTED_TOKEN
       : (new URLSearchParams(location.search).get('token') || '');
     if (token) {
+      const saved = loadProfile();
+      켜기기록_.방식 = 켜기방식_() === 'old' ? '옛' : '새';
+
+      /* ── 빠른 길 — 같은 토큰으로 로그인했던 폰 ── */
+      if (켜기방식_() !== 'old' && saved && saved.token && String(saved.token) === String(token)) {
+        켜기기록_.길 = '빠른길';
+        S.loginPending = true;                       // 확인 전에는 대기 점검을 보내지 않습니다 (autoFlushSubmits)
+        const 확인 = api('loginByToken', {token});    // 기다리지 않습니다
+        await afterLogin(saved, 'fast');
+        확인.then(r => 뒤로그인결과_(r, saved), () => 뒤로그인결과_(null, saved));
+        return;
+      }
+
+      /* ── 예전 흐름 — 처음 쓰는 폰 · 다른 사람의 링크 · 옛 방식 비교 ── */
+      켜기기록_.길 = '기존길';
       const r = await api('loginByToken', {token});
+      켜기로그인표시_(r?.success ? '성공' : r === null ? '통신없음' : 토큰막힘_(r) ? '막힌토큰' : '서버실패');
       if (r?.success) { await afterLogin(r); return; }
       /* r 이 null 이면 「서버가 대답을 안 한 것」 — 통신 두절입니다.
          이때만 지난번 로그인 정보로 들어갑니다.
-         서버가 {success:false} 로 「토큰이 틀렸다」고 답한 경우에는
-         그냥 로그인 화면을 띄웁니다. */
+         ⚠️ 저장된 정보가 【다른 토큰】의 것이면 쓰지 않습니다 — 다른 사람의 링크로 들어온 경우입니다.
+            (토큰이 안 적힌 옛 프로필은 예전처럼 씁니다) */
       if (r === null) {
-        const saved = loadProfile();
-        if (saved) { await afterLogin(saved, true); return; }
-      } else if (r && r.success === false) {
+        if (saved && (!saved.token || String(saved.token) === String(token))) { await afterLogin(saved, true); return; }
+      } else if (토큰막힘_(r)) {
         /* 서버가 분명히 「이 토큰은 안 된다」고 답했습니다 (2026-09-06 · A-22)
            죽은 토큰을 그대로 두면 설치형 앱은 켤 때마다 같은 토큰으로 다시 시도하고,
            api() 도 그 토큰을 계속 실어 보냅니다. 지우고 로그인 화면으로 갑니다. */
         try { localStorage.removeItem('sky_token'); } catch (_) {}
         if (r.error) toast(String(r.error), 4000);
+      } else if (r && r.success === false) {
+        /* 서버 사정(E-RT·직원관리 시트 없음 등) — 로그아웃하지 않고 토큰도 지우지 않습니다 (2026-12-23 · 지시문 16)
+           같은 토큰으로 로그인했던 정보가 있으면 그것으로 들어갑니다. 서버는 요청마다 토큰을 다시 확인합니다. */
+        if (saved && saved.token && String(saved.token) === String(token)) {
+          await afterLogin(saved, 'kept');
+          toast('⚠️ 로그인 확인이 안 됐습니다 — 지난번 정보로 계속합니다', 4000);
+          return;
+        }
+        toast(String(r.error || '서버 오류') + ' — 잠시 뒤 다시 켜 주세요', 5000);
       }
     }
   } catch(e) { console.warn('Token login fail', e); }
@@ -1193,6 +1297,47 @@ async function appInit() {
   document.getElementById('loginWrap').style.display = '';
   try { await checkQueue(); } catch(e) { console.warn('checkQueue fail', e); }
 }
+
+/**
+ * 빠른 길로 들어온 뒤 도착한 로그인 확인 결과 (2026-12-23 · 지시문 16)
+ *   성공      → S.user·saveProfile 갱신, 이름·역할이 바뀌었으면 머리글·관리자 탭 다시 맞춤, 서버 목록 받기, 대기 점검 전송
+ *   null      → 통신 안 됨·시간 초과. 그대로 쓰고 이때만 「📴 오프라인」. 서버 목록·전송은 예전처럼 시도
+ *   막힌 토큰  → 임시저장을 끝까지 기다린 뒤 forceRelogin. 전송은 시작하지 않습니다
+ *   그 밖의 실패 → 로그아웃하지 않고 토큰도 지우지 않습니다
+ *   ⚠️ afterLogin 을 다시 부르지 않습니다 — 전송·안내·목록 요청이 두 번 돌게 됩니다.
+ */
+async function 뒤로그인결과_(r, saved) {
+  if (!S.loginPending) return;          // 그사이 다른 길(이름 로그인 등)로 이미 처리됨
+  const 결과 = r?.success ? '성공' : r === null ? '통신없음' : 토큰막힘_(r) ? '막힌토큰' : '서버실패';
+  켜기로그인표시_(결과);
+  try {
+    if (결과 === '막힌토큰') {
+      try { clearTimeout(_draftTimer); } catch (_) {}
+      try { await saveDraftNow(); } catch (_) {}
+      S.loginPending = false;
+      forceRelogin(String(r.error || '') + ' — 다시 로그인해 주세요');
+      return;
+    }
+    S.loginPending = false;
+    if (결과 === '성공') {
+      const 이름바뀜 = String(r.name || '') !== String(saved.name || '');
+      const 역할바뀜 = String(r.role || '') !== String(saved.role || '');
+      S.user = r;
+      try { if (r && r.token) localStorage.setItem('sky_token', r.token); } catch (_) {}
+      saveProfile(r);
+      if (이름바뀜 || 역할바뀜) 머리글맞추기_(r);
+    } else if (결과 === '통신없음') {
+      toast('📴 오프라인 — 지난번 정보로 들어왔습니다');
+    } else {
+      console.warn('로그인 확인 실패 — 지난번 정보로 계속', r && r.error);
+    }
+    /* 빠른 길은 받아 둔 목록만 그려 두었습니다. 서버 목록은 확인 뒤 한 번 받습니다
+       (이름이 바뀌었으면 새 이름으로 받습니다 — 캐시 열쇠가 이름입니다). */
+    await loadSites();
+    await 로그인뒤전송_((S.user && S.user.name) || saved.name);
+  } catch (e) { console.warn('뒤 로그인 처리 실패', e); }
+}
+
 let _appInitDone = false;
 async function appInitOnce() {
   if (_appInitDone) return;
@@ -1277,8 +1422,16 @@ async function doLogin() {
   toast((r && r.error) || '이름 또는 PIN이 맞지 않습니다', r?.needPin ? 5000 : 3000);
 }
 
+/**
+ * 로그인 뒤 화면 열기
+ *   fromCache : 없음/false — 서버가 방금 확인함
+ *               true      — 통신 두절로 지난번 정보 사용 → 「📴 오프라인」 안내
+ *               'fast'    — 빠른 길(서버 확인 전). 안내 없음. 서버 목록·대기 전송·기록 보내기는 뒤로그인결과_ 가 확인 뒤에 한 번
+ *               'kept'    — 서버 사정으로 확인 실패, 지난번 정보 사용. 오프라인 안내는 띄우지 않음
+ */
 async function afterLogin(r, fromCache) {
   S.user = r;
+  if (fromCache !== 'fast') S.loginPending = false;   // 이름 로그인 등 다른 길로 들어오면 뒤 확인은 버립니다
   /* 다음에 앱을 켤 때 쓰려고 남겨둡니다.
      설치형 앱은 주소창이 없어 ?token= 을 붙일 수 없기 때문입니다. */
   try { if (r && r.token) localStorage.setItem('sky_token', r.token); } catch (_) {}
@@ -1286,16 +1439,33 @@ async function afterLogin(r, fromCache) {
 
   document.getElementById('loginWrap').style.display = 'none';
   document.getElementById('mainApp').style.display = 'block';
-  document.getElementById('hdUser').textContent = `${r.name} (${r.role})`;
-  if (r.role === '관리자') document.getElementById('tabAdmin').style.display = '';
-  if (r.role === '관리자') document.getElementById('tabIssue').style.display = '';   // 🧾 미처리 현황 (2026-12-23)
-  if (fromCache) toast('📴 오프라인 — 지난번 정보로 들어왔습니다');
+  머리글맞추기_(r);
+  if (fromCache === true) toast('📴 오프라인 — 지난번 정보로 들어왔습니다');
   renderPrepInfo();
   requestPersistentStorage_();   // 기다리지 않음 — 저장소 보존 요청 (A-16)
+  if (fromCache === 'fast') { await loadSites({ cacheOnly: true }); return; }
   await loadSites();
+  await 로그인뒤전송_(r.name);
+}
+
+/** 머리글 이름과 관리자 탭 2개 — 관리자가 아니면 숨깁니다 (예전에는 켜기만 했습니다) */
+function 머리글맞추기_(r) {
+  document.getElementById('hdUser').textContent = `${r.name} (${r.role})`;
+  const 관리자 = r.role === '관리자';
+  const ta = document.getElementById('tabAdmin'), ti = document.getElementById('tabIssue');   // 🧾 미처리 현황 (2026-12-23)
+  if (ta) ta.style.display = 관리자 ? '' : 'none';
+  if (ti) ti.style.display = 관리자 ? '' : 'none';
+  if (!관리자) {
+    const 열림 = ['admin', 'issue'].some(t => document.getElementById('pane-' + t)?.classList.contains('active'));
+    if (열림 && typeof switchTab === 'function') switchTab('list');
+  }
+}
+
+/** 로그인이 확인된 뒤 한 번 — 다른 사람 대기 건 경고 → 대기 점검 자동 전송 → 지난 비정상 종료 기록 보내기 */
+async function 로그인뒤전송_(name) {
   /* 다른 사람 이름으로 담긴 대기 건이 있으면 먼저 알립니다 (A-19).
      전송 토스트가 곧바로 덮어쓰지 않도록, 경고를 띄운 경우에만 전송을 잠깐 늦춥니다. */
-  const warned = await warnForeignQueue_(r.name);
+  const warned = await warnForeignQueue_(name);
   setTimeout(() => autoFlushSubmits(), warned ? 4500 : 0);   // 로그인 직후 대기 제출 자동 전송
   setTimeout(앱기록보내기_, 6000);   // 지난번 비정상 종료 기록 보내기 (2026-12-23 · 태스크 #3)
 }
@@ -1354,6 +1524,10 @@ function applySiteView() {
   S.sites = list.length ? list : (all.length ? all : own);
   renderSiteFilterBar();
   renderSites(S.sites);
+  /* 검색하던 중에 서버 목록이 뒤늦게 오면 전체를 다시 그려 검색이 풀렸습니다 (2026-12-23 · 지시문 16)
+     검색칸에 글자가 있으면 그 검색을 다시 적용합니다. (보기 전환 setSiteView 는 검색칸을 먼저 비웁니다) */
+  const box = document.getElementById('searchBox');
+  if (box && box.value) filterSites(box.value);
 }
 
 function setSiteView(v) {
@@ -1385,11 +1559,15 @@ function renderSiteFilterBar() {
     + '</div>';
 }
 
-async function loadSites() {
+/**
+ * @param {{cacheOnly?: boolean}} [opt] cacheOnly — 받아 둔 목록만 그리고 서버에는 묻지 않습니다 (빠른 길, 로그인 확인 전)
+ */
+async function loadSites(opt) {
   // 서버 응답 형태가 바뀌면 버전을 올려 옛 캐시를 버립니다 (위도·경도·전달사항 추가)
   const cacheKey = 'siteCache_v4_' + (S.user?.name || '');
 
   // 1) 캐시 먼저 즉시 표시 (재방문 시 체감속도 향상)
+  let 그림 = false;
   try {
     const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
     if (cached && (cached.own || cached.all)) {
@@ -1397,12 +1575,26 @@ async function loadSites() {
       S.siteAll = cached.all || [];
       S.siteView = localStorage.getItem('siteView') || (S.siteOwn.length ? 'own' : 'all');
       applySiteView();
+      그림 = true;
+      if (S.sites && S.sites.length) 켜기목록표시_('받아둔 목록');
     }
   } catch (_) {}
+  /* 받아 둔 목록이 없으면 빈 화면 대신 「받는 중」 (2026-12-23 · 지시문 16) */
+  const listEl = document.getElementById('siteListEl');
+  if (!그림 && listEl) {
+    listEl.innerHTML = '<div style="padding:2rem;text-align:center;color:var(--muted);">목록 받는 중…</div>';
+  }
+  if (opt && opt.cacheOnly) return;
 
   // 2) 서버 갱신
   const r = await api('getSiteList', { staffName: S.user?.name });
-  if (!r) return;
+  if (!r) {
+    if (!그림 && listEl && !(S.sites && S.sites.length)) {
+      listEl.innerHTML = '<div style="padding:2rem;text-align:center;color:var(--muted);line-height:1.6;">'
+        + '목록을 받지 못했습니다.<br><span style="font-size:.82rem;">통신되는 곳에서 앱을 다시 켜 주세요.</span></div>';
+    }
+    return;
+  }
   S.serverVer = r.ver || '';       // 배포본 판 번호 — 화면에 띄웁니다
   try { localStorage.setItem('serverVer', S.serverVer); } catch (_) {}
   renderPrepInfo();
@@ -1415,6 +1607,7 @@ async function loadSites() {
   S.siteView = (saved === 'all' || !S.siteOwn.length) ? 'all' : 'own';
 
   applySiteView();
+  if (S.sites && S.sites.length) 켜기목록표시_('서버');
   try { localStorage.setItem(cacheKey, JSON.stringify({ own: S.siteOwn, all: S.siteAll })); } catch (_) {}
 }
 
@@ -6029,6 +6222,28 @@ async function renderDeviceStatus() {
     }
   }
 
+  // ⏱ 앱 켜기 시간 (2026-12-23 · 지시문 16) — 고치기 전(옛 방식)/후(새 방식)를 같은 폰에서 잽니다
+  if (typeof 켜기기록읽기_ === 'function') {
+    const 켜기 = 켜기기록읽기_().filter(x => x && x.목록);
+    const 평균 = (방식) => {
+      const L = 켜기.filter(x => x.방식 === 방식).slice(-3);
+      return L.length ? Math.round(L.reduce((a, x) => a + x.목록, 0) / L.length) + 'ms (' + L.length + '번)' : '-';
+    };
+    const 다음 = 켜기방식_() === 'old' ? '옛 방식' : '새 방식';
+    html += '<details style="margin-top:.6rem;border-top:1px solid var(--border);padding-top:.5rem;">'
+          + '<summary style="cursor:pointer;font-size:.82rem;font-weight:700;">⏱ 앱 켜기 시간 — 새 ' + 평균('새') + ' · 옛 ' + 평균('옛') + '</summary>'
+          + '<div style="font-size:.74rem;line-height:1.5;margin-top:.4rem;font-family:ui-monospace,monospace;word-break:break-all;">'
+          + (켜기.length
+              ? 켜기.slice(-10).reverse().map(x => escT_(fmtWhen(x.t) + ' ' + x.방식 + '·' + x.길 + ' 목록 ' + x.목록 + 'ms(' + (x.출처 || '') + ')'
+                  + (x.로그인 ? ' 로그인확인 ' + x.로그인 + 'ms ' + (x.결과 || '') : ''))).join('<br>')
+              : '아직 기록이 없습니다')
+          + '</div>'
+          + '<div style="font-size:.76rem;color:var(--muted);margin:.4rem 0 .3rem;">평균은 최근 3번. 「옛」 은 로그인 응답을 기다린 뒤 목록을 그리는 예전 방식입니다. 다음에 켤 때: <b>' + 다음 + '</b></div>'
+          + '<button type="button" class="btn btn-sm" style="width:100%;background:#fff;border:1.5px solid var(--border);" onclick="켜기방식바꾸기_()">'
+          + (다음 === '새 방식' ? '다음에 켤 때 옛 방식으로 (비교용)' : '다음에 켤 때 새 방식으로') + '</button>'
+          + '</details>';
+  }
+
   // 🧾 최근 앱 기록 (2026-12-23 · 태스크 #3) — 앱이 닫혔을 때 무엇을 하던 중이었는지 봅니다. 값은 담겨 있지 않습니다
   if (typeof 앱기록읽기_ === 'function') {
     const 기록 = 앱기록읽기_().slice(-30).reverse();
@@ -6889,7 +7104,7 @@ async function issSave(i, st) {
       파일을 그냥 더블클릭해서 열면(file://) 등록되지 않습니다 — 정상입니다.
    ───────────────────────────────────────────────────────── */
 (function () {
-  var BUILD = 'ca9bfe57';
+  var BUILD = '703f5f0c';
   try { window.앱빌드 = BUILD; } catch (_) {}   /* 앱 기록에 판 번호를 남깁니다 (2026-12-23) */
   console.log('앱 버전', BUILD);
 
