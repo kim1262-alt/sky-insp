@@ -605,6 +605,200 @@ var INJECTED_TOKEN = (function () {
 })();
 </script>
 <script>
+// ====================================================================
+// RoundRule.js — 회차 기준 한 곳  (2026-12-24 · task #10)
+// --------------------------------------------------------------------
+// 왜: 회차(몇 번째 정기점검인가)를 세는 곳이 세 군데였고 기준이 서로 달랐습니다.
+//       앱(calcSeq)          그 달 건수 + 1
+//       보고서(roundContexts_) 점검ID 끝번호
+//       회차 보완(RoundFill)   점검회차현황 글자 속 숫자
+//     그래서 긴급출동이 같은 주에 정기점검이 있는데도 회차 하나를 가져가 번호가 어긋났습니다
+//     (12월 KH쏠라: 12-04 긴급출동이 2회차를 받아 12-15 정기가 또 2회차, 4건인데 마지막이 3회차).
+//
+// 규칙 (사장님 2026-12-24 · 1·2·3·4회 사업장 모두 같은 규칙):
+//   ① 정기 기록이 먼저 회차를 받습니다.
+//        정기 = 점검구분에 긴급출동 말고 다른 구분이 하나라도 있는 기록(「월차점검+긴급출동」 포함)
+//               + 회차 보완으로 넣은 추정 행
+//   ② 긴급출동만 있는 기록은 정기 기록 수가 계약 회차(N)보다 적을 때만 빈 회차를 채웁니다.
+//        조건: 그 주에 정기 기록이 없고, 그 주에 대신한 긴급출동이 아직 없을 것(한 주에 하나).
+//        빈 자리가 여럿이면 날짜가 이른 긴급출동부터.
+//   ③ 회차를 받은 기록에 날짜·시각 순으로 1, 2, 3… 번호를 붙입니다.
+//   ④ 회차를 받지 못한 긴급출동은 번호를 쓰지 않습니다 — 「긴급출동(회차외)」.
+//   주 = 월~일, 달 첫 주의 평일이 2일 이하면 둘째 주에 합칩니다 (일정 점검 ScheduleCheck 와 같은 주).
+//   판단은 【그 달 기록만】 으로 합니다 — 달이 걸친 주에 옆 달 정기점검이 있어도 보지 않습니다
+//   (그 주는 달마다 따로 잘려 각자 첫 주·마지막 주가 됩니다).
+//
+// 【지키는 것】
+//   · 이 파일은 시트·드라이브를 만지지 않습니다(순수 계산). 현장 앱도 같은 글자를 씁니다 —
+//     webapp.html 이 rrClientScript_() 로 이 함수들을 심고, PWA 빌드(build.js)는 이 파일을 그대로 붙입니다.
+//     ⚠️ 그래서 여기에는 GAS 전용 객체(SpreadsheetApp·Utilities 등)와 ES5 밖 문법(화살표·let·const·템플릿)을 쓰지 않습니다.
+//   · RRULE.시작월 앞의 달은 예전 셈법 그대로 둡니다 — 이미 보고서가 나간 달이 바뀌지 않게(소급 안 함).
+// ====================================================================
+
+var RRULE = {
+  시작월: '202612',          // 이 달부터 새 규칙 — 202612 소급 적용(사장님 확정 2026-12-25)
+  회차주만: false,            // true = 긴급출동은 그 회차 수의 「회차 주」(4회=1~4주 · 3회=1~3주 · 2회=1·3주) 안에서만 대신
+  대체꼬리: '(긴급대체)',
+  회차외: '긴급출동(회차외)'
+};
+
+/** 이 달에 새 규칙을 쓰나 — 'yyyyMM' */
+function rrApplies_(ym) {
+  var k = String(ym == null ? '' : ym).replace(/[^0-9]/g, '').slice(0, 6);
+  return k.length === 6 && k >= RRULE.시작월;
+}
+
+/** 점검구분이 긴급출동뿐인가 — 「월차점검+긴급출동」 은 정기입니다 */
+function rrIsEmergencyOnly_(구분) {
+  var parts = String(구분 == null ? '' : 구분).split('+');
+  var n = 0;
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i].replace(/^\s+|\s+$/g, '');
+    if (!p) continue;
+    if (p.indexOf('긴급') < 0) return false;
+    n++;
+  }
+  return n > 0;
+}
+
+/**
+ * 그 달의 주 — 월~일, 첫 주 평일이 2일 이하면 둘째 주에 합침 → [{주, 시작, 끝, 평일}]
+ *   ScheduleCheck.js schdWeeks_ 가 이 함수를 그대로 씁니다(일정과 회차가 같은 주).
+ * @param {number} y
+ * @param {number} m  1~12
+ */
+function rrWeeks_(y, m) {
+  var 말일 = new Date(y, m, 0).getDate();
+  var 주들 = [], 지금 = null;
+  for (var d = 1; d <= 말일; d++) {
+    var 요일 = new Date(y, m - 1, d).getDay();      // 0 일 ~ 6 토
+    if (!지금 || 요일 === 1) { 지금 = { 시작: d, 끝: d, 평일: 0 }; 주들.push(지금); }
+    지금.끝 = d;
+    if (요일 >= 1 && 요일 <= 5) 지금.평일++;
+  }
+  if (주들.length > 1 && 주들[0].평일 <= 2) {
+    주들[1].시작 = 주들[0].시작;
+    주들[1].평일 += 주들[0].평일;
+    주들.shift();
+  }
+  for (var i = 0; i < 주들.length; i++) 주들[i].주 = i + 1;
+  return 주들;
+}
+
+/** 회차 수 → 회차가 놓이는 주 (월1 은 「아무 주」 = [] · 월5·6 은 1~4주) — ScheduleCheck schdWeekSlots_ 가 그대로 씁니다 */
+function rrWeekSlots_(n) {
+  if (n === 2) return [1, 3];
+  if (n === 3) return [1, 2, 3];
+  if (n >= 4) return [1, 2, 3, 4];
+  return [];
+}
+
+/** 'yyyy-MM-dd' · 점검ID(YYYYMMDD-…) → 그 달 며칠(1~31) · 못 읽으면 0 · 다른 달이면 -1 */
+function rrDayOf_(날짜, id, ym) {
+  var s = String(날짜 == null ? '' : 날짜);
+  var m = s.match(/^(\d{4})-?(\d{2})-?(\d{2})/);
+  if (m) return (m[1] + m[2]) === ym ? Number(m[3]) : -1;
+  m = String(id == null ? '' : id).match(/^(\d{6})(\d{2})-/);
+  if (m) return m[1] === ym ? Number(m[2]) : -1;
+  return 0;
+}
+
+/**
+ * 한 사업장 한 달의 회차를 정합니다.
+ * @param {Array<Object>} recs  [{id, 날짜:'yyyy-MM-dd', 시각:'HH:mm', 구분:'월차점검+측정', 추정:bool}]  순서 무관
+ * @param {number} N            계약 회차(cmRounds_)
+ * @param {string} ym           'yyyyMM'
+ * @param {Object} [opt]        {회차주만:bool} — 없으면 RRULE 값
+ * @return {{목록:Array<{id, 번호:number, 대체:boolean, 긴급:boolean, 주:number, 글:string, rec:Object}>,
+ *           받은수:number, 정기수:number, 대체수:number}}
+ *   목록은 날짜·시각 순. 번호 0 = 회차 아님(회차외 긴급출동). 다른 달 기록(점검일자·점검ID 가 그 달이 아님)은 목록에서 빠집니다.
+ */
+function rrPlan_(recs, N, ym, opt) {
+  opt = opt || {};
+  var 회차주만 = (opt.회차주만 === undefined) ? RRULE.회차주만 : !!opt.회차주만;
+  N = Number(N) || 1;
+  ym = String(ym == null ? '' : ym).replace(/[^0-9]/g, '').slice(0, 6);
+  var y = Number(ym.slice(0, 4)), mo = Number(ym.slice(4, 6));
+  var 주들 = (y && mo) ? rrWeeks_(y, mo) : [];
+  var 주of = function (d) {
+    for (var i = 0; i < 주들.length; i++) if (d >= 주들[i].시작 && d <= 주들[i].끝) return 주들[i].주;
+    return 0;
+  };
+
+  var 목록 = [];
+  for (var i = 0; i < (recs || []).length; i++) {
+    var r = recs[i] || {};
+    var 일 = rrDayOf_(r.날짜, r.id, ym);
+    if (일 < 0) continue;                                     // 다른 달 기록은 보지 않음 — 판단은 그 달 기록만으로
+    목록.push({ id: String(r.id == null ? '' : r.id), 일: 일, 시각: String(r.시각 == null ? '' : r.시각),
+               주: 주of(일), 긴급: !r.추정 && rrIsEmergencyOnly_(r.구분), 번호: 0, 대체: false, 글: '', rec: r, _i: i });
+  }
+  목록.sort(function (a, b) {
+    if (a.일 !== b.일) return a.일 - b.일;
+    if (a.시각 !== b.시각) return a.시각 < b.시각 ? -1 : 1;
+    if (a.id !== b.id) return a.id < b.id ? -1 : 1;
+    return a._i - b._i;
+  });
+
+  var 정기주 = {}, 정기수 = 0;
+  for (var j = 0; j < 목록.length; j++) if (!목록[j].긴급) { 정기수++; 정기주[목록[j].주] = true; }
+
+  var 허용 = 회차주만 ? rrWeekSlots_(N) : [];
+  var 남은 = N - 정기수, 쓴주 = {}, 대체수 = 0;
+  for (var k = 0; k < 목록.length && 남은 > 0; k++) {
+    var e = 목록[k];
+    if (!e.긴급 || !e.주) continue;                           // 날짜를 못 읽은 긴급출동은 대신하지 않음
+    if (정기주[e.주] || 쓴주[e.주]) continue;
+    if (허용.length && 허용.indexOf(e.주) < 0) continue;
+    e.대체 = true; 쓴주[e.주] = true; 남은--; 대체수++;
+  }
+
+  var n = 0;
+  for (var t = 0; t < 목록.length; t++) {
+    var x = 목록[t];
+    if (!x.긴급 || x.대체) { n++; x.번호 = n; x.글 = n + '회차/' + N + '회' + (x.대체 ? RRULE.대체꼬리 : ''); }
+    else x.글 = RRULE.회차외;
+    delete x._i;
+  }
+  return { 목록: 목록, 받은수: n, 정기수: 정기수, 대체수: 대체수 };
+}
+
+/**
+ * 긴급출동 때 받는 「매번 적는 기록」 칸인가 (사장님 2026-12-24 「긴급출동시에는 점검칸은 채우지 않고 매번 기록만 채움」)
+ *   = 점검항목원장 점검구분 「기본」 6개: 날씨 · 기온 · 전월송전전력 · 현재송전전력 · 인버터발전량 · 변압기 온도(tr_temp_n)
+ *   + 긴급출동 칸(fault_desc · fault_action) · 처리결과(조치구분·조치내용·요청업체·완료여부) · 특이사항
+ *   그 밖(판정 V_* · 측정 M_* · 기록 R_* · 채널 No* · 열화상 · 방문중점)은 긴급출동 행에 쓰지 않습니다.
+ */
+function rrEmergencyKeep_(k) {
+  return /^(날씨|기온|전월송전전력|현재송전전력|인버터발전량|tr_temp(_\d+|_multi)?|fault_desc|fault_action|조치구분|조치내용|요청업체|완료여부|특이사항|종합점검결과)$/.test(String(k || ''));
+}
+
+/**
+ * 점검회차현황 글자 → 회차 번호 (「2회차/4회」·「2회차/4회(긴급대체)」 → 2, 「긴급출동(회차외)」·빈칸 → 0)
+ *   글자를 정규식으로 읽던 자리(회차 보완 등)는 모두 이 함수로 읽습니다.
+ */
+function rrLabelNo_(글) {
+  var m = String(글 == null ? '' : 글).match(/^\s*(\d+)\s*회차/);
+  return m ? Number(m[1]) : 0;
+}
+
+/** 「긴급출동(회차외)」 인가 — 회차 보완이 「회차모름」 으로 세지 않게 */
+function rrLabelIsOutside_(글) {
+  return String(글 == null ? '' : 글).replace(/\s/g, '') === RRULE.회차외;
+}
+
+/**
+ * 현장 앱에 심을 스크립트 — webapp.html 이 rrClientScript_() 를 출력 스크립틀릿으로 부릅니다.
+ *   이 파일의 함수 글자를 그대로 보냅니다(두 벌을 만들지 않으려고). PWA 는 build.js 가 이 파일을 붙입니다.
+ */
+function rrClientScript_() {
+  var fns = [rrApplies_, rrIsEmergencyOnly_, rrEmergencyKeep_, rrWeeks_, rrWeekSlots_, rrDayOf_, rrPlan_, rrLabelNo_, rrLabelIsOutside_];
+  return '<script>\nvar RRULE = ' + JSON.stringify(RRULE) + ';\n'
+       + fns.map(function (f) { return String(f); }).join('\n') + '\n</' + 'script>';
+}
+
+</script>
+<script>
 /* ══ 앱 기록 (2026-12-23 · 태스크 #3) ═════════════════════════════════
    현장에서 「앱이 닫힌다」 는 보고를 설명만으로는 좁히지 못해, 앱이 스스로 남기게 합니다.
      · 최근 동작(누른 버튼·바꾼 칸 이름)·화면·오류·멈춤을 이 기기에 60줄까지 (localStorage 'appLog')
@@ -1796,7 +1990,7 @@ function renderSeqPicker(site) {
   for (let i = 0; i < list.length; i++) {
     const it = list[i];
     opts += '<option value="' + escAttr(it.inspId) + '">'
-          + escT_(it.seq) + '회차 · ' + escT_(it.점검일자 || '')
+          + escT_(it.회차 || (it.seq + '회차')) + ' · ' + escT_(it.점검일자 || '')   /* 시트 「점검회차현황」 글자 — 「긴급출동(회차외)」 도 그대로 (task #10) */
           + (it.수정일시 ? ' (수정됨)' : '')
           + '</option>';
   }
@@ -2596,14 +2790,13 @@ async function buildForm(inspType) {
      ──────────────────────────────────────────────────────────── */
   const 시트기반 = 기본항목.length > 0;
 
-  /* 긴급출동은 날씨·기온·송전전력·인버터 누적발전량·변압기 온도를 묻지 않습니다 (2026-10-17)
-       고장 처리 방문이라 발전량 판단용 값이 필요 없고, 빈칸 그대로 제출되던 칸입니다. */
+  /* 긴급출동도 「매번 적는 기록」 은 받습니다 (2026-12-24 사장님 「긴급출동시에는 점검칸은 채우지 않고 매번 기록만 채움」 · task #10)
+       = 날씨·기온·송전전력·인버터 누적발전량·변압기 온도. 점검칸(판정 O/X)·측정·채널전류는 긴급출동 화면에 없습니다.
+       ⚠️ 예전(2026-10-17)에는 이 칸들도 묻지 않았습니다. */
   const 긴급 = !!S.emergencyMode;
 
   var envHtml = '';
-  if (긴급) {
-    envHtml = '';
-  } else if (시트기반) {
+  if (시트기반) {
     envHtml = 기본칸조립_(기본항목);
   } else if (!isGeneral) {
     envHtml =
@@ -2640,7 +2833,7 @@ async function buildForm(inspType) {
     + '<summary><span class="mf-basic-chips" id="mfBasicChips"></span><span class="mf-basic-link">편집</span></summary>'
     + '<div class="mf-basic-ed">'
     +   '<div class="row2">'
-    +     '<div class="fg"><label>점검일자 *</label><input type="date" id="f_date" value="' + today + '"></div>'
+    +     '<div class="fg"><label>점검일자 *</label><input type="date" id="f_date" value="' + today + '" onchange="if(typeof calcSeq===\'function\')calcSeq()"></div>'
     +     '<div class="fg"><label>점검시각 *</label><input type="time" id="f_time" value="' + new Date().toTimeString().slice(0,5) + '"></div>'
     +   '</div>'
     +   '<div class="fg" style="margin-bottom:.3rem;">'
@@ -2652,8 +2845,8 @@ async function buildForm(inspType) {
   /* ② 매번 적는 기록 카드 (2026-12-05 계획/05 1단계)
        날씨·기온·송전전력·인버터 누적발전량·변압기온도(점검구분 「기본」)를 한 카드로 묶어 늘 펼쳐 둡니다.
        ★ 칸 id 는 그대로 — 카드로 감싸기만 하므로 저장·불러오기·제출(id 로 찾음)은 안 바뀝니다.
-       그 현장에 칸이 하나도 없으면(긴급출동·일반 수용가 등) 카드째 숨깁니다 → 아래 hideEmptyRecCard_ */
-  const recInner = envHtml + ((시트기반 || 긴급) ? '' : '<div id="invKwhSection"></div><div id="trTempSection"></div>');
+       그 현장에 칸이 하나도 없으면(일반 수용가 등) 카드째 숨깁니다 → 아래 hideEmptyRecCard_ · 긴급출동도 이 카드는 그립니다 (task #10) */
+  const recInner = envHtml + (시트기반 ? '' : '<div id="invKwhSection"></div><div id="trTempSection"></div>');
   html += '<div class="mf-rec" id="mfRecCard">'
     +   '<div class="mf-rec-hd">📝 매번 적는 기록 <span class="mf-rec-sub">그 현장에 있는 것만</span></div>'
     +   recInner
@@ -5148,8 +5341,8 @@ function autoFillPrevPower() {
 
   el.value = first.전월송전전력;
   if (hint) {
-    hint.innerHTML = '<span style="color:var(--ok);">✅ ' + first.seq
-      + '회차 값 자동 입력됨 (같은 달은 동일) · 필요하면 수정하세요</span>';
+    hint.innerHTML = '<span style="color:var(--ok);">✅ ' + escT_(String(first.회차 || (first.seq + '회차')).replace(/\/.*$/, ''))
+      + ' 값 자동 입력됨 (같은 달은 동일) · 필요하면 수정하세요</span>';
   }
 }
 
@@ -5161,13 +5354,10 @@ function seqYm_() {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
 }
 
-/**
- * 대기함(submitQ)에 있는 같은 발전소·같은 달 점검 수 (2026-09-06 · A-10)
- *  오프라인으로 두 번째 점검을 하면 첫 건은 아직 서버에 없어 S.siteInspections 에 안 잡히고,
- *  회차가 다시 1회차로 계산됐습니다. 대기함도 「이미 한 점검」으로 셉니다.
- *  서버 목록에 이미 있는 건(submittedId 일치)은 두 번 세지 않습니다.
- */
-async function countQueuedInspections_(no, ym) {
+/* 대기함도 「이미 한 점검」 으로 셉니다 (2026-09-06 · A-10) — 오프라인으로 두 번째 점검을 하면 첫 건은 아직 서버에 없어
+     회차가 다시 1회차로 계산됐습니다. 서버 목록에 이미 있는 건(submittedId 일치)은 두 번 세지 않습니다. */
+/* 대기함(submitQ)의 같은 발전소·같은 달 점검 — 회차 규칙(rrPlan_)에 넣을 기록 모양으로 (2026-12-24 · task #10) */
+async function listQueuedInspections_(no, ym) {
   try {
     const items = await listStore(IDB_SUBMIT);
     const serverIds = {};
@@ -5177,10 +5367,20 @@ async function countQueuedInspections_(no, ym) {
       if (!d || String(d.no) !== String(no)) return false;
       if (p.submittedId && serverIds[p.submittedId]) return false;
       return String(d.점검일자 || '').slice(0, 7) === ym;
-    }).length;
-  } catch (_) { return 0; }
+    }).map(it => {
+      const d = it.payload.data;
+      return { id: 'Q-' + (it.id || ''), 날짜: d.점검일자 || '', 시각: d.점검시각 || '', 구분: d.점검구분 || '' };
+    });
+  } catch (_) { return []; }
 }
 
+/**
+ * 회차 고르기 — 회차 규칙 한 곳(RoundRule.js rrPlan_ · 서버와 같은 글자)으로 「이 점검이 받을 회차」 를 계산합니다 (2026-12-24 · task #10)
+ *   그 달 서버 목록 + 대기함 + 지금 쓰는 점검(날짜·구분)을 넣어 돌리고, 지금 점검의 글자를 고릅니다.
+ *   · 긴급출동인데 그 주에 정기점검이 있으면 「긴급출동(회차외)」, 없으면 「N회차/M회(긴급대체)」
+ *   · 서버가 제출 때 같은 규칙으로 그 달 전체를 다시 맞추므로, 여기 값이 조금 달라도 시트는 규칙대로 남습니다.
+ *   · 새 규칙 시작월 앞 달(수정 모드로 옛 기록을 열 때)은 예전처럼 「건수 + 1」.
+ */
 async function calcSeq() {
   const site = S.currentSite;
   const el = document.getElementById('f_seq');
@@ -5189,30 +5389,39 @@ async function calcSeq() {
   const total = Number(site.점검회차) || 1;
   /* 서버 목록(이번 달) + 대기함(같은 달) — 다른 달 기록은 세지 않습니다 (A-10) */
   const ym = seqYm_();
-  const serverDone = (S.siteInspections || [])
-    .filter(it => !it.점검일자 || String(it.점검일자).slice(0, 7) === ym).length;
-  const queued = S.editing ? 0 : await countQueuedInspections_(site.no, ym);
+  const 이달 = (S.siteInspections || []).filter(it => !it.점검일자 || String(it.점검일자).slice(0, 7) === ym);
+  const queuedList = S.editing ? [] : await listQueuedInspections_(site.no, ym);
   // 기다리는 사이 다른 발전소를 열었거나 폼을 다시 그렸으면 새 칸을 다시 찾습니다
   if (S.currentSite !== site) return;
   const seqEl = document.getElementById('f_seq');
   if (!seqEl) return;
-  const done = serverDone + queued;
+  const done = 이달.length + queuedList.length;
 
-  // 수정 모드면 원래 값을, 신규면 다음 회차를 기본 선택
   let want = '';
+  let max = Math.max(total, done + 1);
   if (S.editing && S.editing.점검회차현황) {
-    want = S.editing.점검회차현황;
+    want = S.editing.점검회차현황;                    // 수정 모드는 원래 값 — 서버가 저장 때 다시 맞춥니다
+  } else if (typeof rrPlan_ === 'function' && typeof rrApplies_ === 'function' && rrApplies_(ym)) {
+    const 지금구분 = S.emergencyMode ? '긴급출동'
+      : ((typeof effectiveTypes_ === 'function' ? effectiveTypes_() : (S.inspTypes || [])).join('+') || '월차점검');
+    const recs = 이달.map(it => ({ id: it.inspId, 날짜: it.점검일자 || '', 시각: it.점검시각 || '', 구분: it.점검구분 || '',
+                                   추정: !!it.전체추정 }))
+      .concat(queuedList)
+      .concat([{ id: '__지금__', 날짜: document.getElementById('f_date')?.value || '', 시각: document.getElementById('f_time')?.value || '', 구분: 지금구분 }]);
+    const p = rrPlan_(recs, total, ym.replace('-', ''));
+    const 나 = p.목록.filter(e => e.id === '__지금__')[0];
+    want = 나 ? 나.글 : `${done + 1}회차/${total}회`;
+    max = Math.max(total, p.받은수);
   } else {
     want = `${Math.min(done + 1, Math.max(total, done + 1))}회차/${total}회`;
   }
 
-  const max = Math.max(total, done + 1);
   let html = '';
   for (let i = 1; i <= max; i++) {
     const v = `${i}회차/${total}회`;
     html += `<option value="${v}"${v === want ? ' selected' : ''}>${v}</option>`;
   }
-  // 이력에 없던 형식이면(과거 데이터 등) 그 값도 선택지에 넣어 유실 방지
+  // 목록에 없는 글자(「(긴급대체)」·「긴급출동(회차외)」·과거 형식)면 그 값도 선택지 맨 앞에 넣어 고르게
   if (want && html.indexOf(`value="${want}"`) < 0) {
     html = `<option value="${escAttr(want)}" selected>${escT_(want)}</option>` + html;
   }
@@ -5713,6 +5922,12 @@ function collectFormData() {
     items, channels
   };
   if (em) Object.assign(out, em);
+  /* 긴급출동 — 「매번 적는 기록」 과 긴급출동 칸만 보냅니다 (2026-12-24 사장님 · task #10). 판정·측정·채널은 버림.
+       임시저장 복원·옛 화면 값이 섞여도 시트에 들어가지 않게. 서버(rrStripEmergency_)도 한 번 더 거릅니다. */
+  if (S.emergencyMode && typeof rrEmergencyKeep_ === 'function') {
+    Object.keys(out.items || {}).forEach(k => { if (!rrEmergencyKeep_(k)) delete out.items[k]; });
+    out.channels = {};
+  }
   return out;
 }
 /* O/X 항목 이름 — 「불량내용」 줄 머리에 씁니다. 화면에 보이는 이름 = 점검항목원장 항목명 */
@@ -5739,6 +5954,7 @@ function isExcludedEl_(el, types) {
 function fillBlankOX_(d) {
   let n = 0;
   if (!d || !d.items) return 0;
+  if (S.emergencyMode) return 0;        // 긴급출동은 판정을 하지 않습니다 — 빈 판정을 O 로 채우지 않음 (task #10)
   const ty = (typeof effectiveTypes_ === 'function') ? effectiveTypes_() : (S.inspTypes || []);   // 한 번만 셈
   document.querySelectorAll('#formEl .ox-row input[type="hidden"][id^="item_"]').forEach(el => {
     if (el.value !== '' || isExcludedEl_(el, ty)) return;
@@ -7104,7 +7320,7 @@ async function issSave(i, st) {
       파일을 그냥 더블클릭해서 열면(file://) 등록되지 않습니다 — 정상입니다.
    ───────────────────────────────────────────────────────── */
 (function () {
-  var BUILD = '703f5f0c';
+  var BUILD = 'a4b8717a';
   try { window.앱빌드 = BUILD; } catch (_) {}   /* 앱 기록에 판 번호를 남깁니다 (2026-12-23) */
   console.log('앱 버전', BUILD);
 
